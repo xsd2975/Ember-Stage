@@ -1,0 +1,26 @@
+EMBER STAGE   /   Windows x64
+
+安装与启动
+关闭正在使用 Ember Stage 的宿主。运行 Setup.exe，选择 VST3、独立版和音色目录，按需勾选钢琴、采样或预设包后点击「安装并下载」。勾选可跨分类保留。「全选列表」仅选择当前筛选结果，「清空全部」取消所有待下载项。已安装内容会自动跳过。换目录并完成导入后会启用新库。
+VST3 安装到系统 Common Files\VST3 目录。宿主未发现插件时请重新扫描。可从开始菜单打开独立版或 Ember Library。再次运行向导默认保留已有程序，仅管理音色，取消勾选「保留已安装程序」可加装其他组件。
+
+后续添加音色
+1. 打开 Ember Library，也可点插件的 Library → Downloads。建议先选一个有足够空间、自己可写的音色库目录。已存在的库可直接点「启用此库」。
+2. 在「钢琴」里选择 P0005 White Grand M，点「下载并导入」。默认弦乐为「采样」中的 S0596。也可点「官网原链」让浏览器下载，再用「导入文件」选择下载的文件。
+3. 「预设包」列出 9 套艺术家包和 2 套合集。导入器会整理 .ns4pbundle 内的采样和 .ns4p，建立 instruments.tsv。原始下载文件不用改名。部分包超过 1 GB，解包还需临时空间。
+4. 已经设置过库时，换目录后需点「启用此库」。请先保存工程，再重开插件实例，或用 Library → Artists → Set folder... 选择同一目录刷新。没有音色库时可先使用内置的 Drawbar Tine 和 Pad。
+5. 可选的 Stage 4 OS v1.68 Windows ZIP 由用户自行从官网取得，放在库根目录下的 OS\Update Nord Stage 4 OS v1.68.zip。无需运行更新程序。没有该文件时使用替代波形。
+
+官网
+https://www.nordkeyboards.com/sounds/piano-library/
+https://www.nordkeyboards.com/sounds/sample-library/
+https://www.nordkeyboards.com/sounds/signature-sound-banks/
+https://www.nordkeyboards.com/sounds/sound-collections/
+https://www.nordkeyboards.com/products/nord-stage-4/downloads/
+
+下载目录是已核对版本的快照。若官网更新文件或下架原链接，可用「官网介绍」查看最新版本。目录未收录的单个 .npno 或 .nsmp4 可直接拖入插件。使用前请核实 Nord 音色、预设和固件的适用条款。
+
+卸载
+在 Windows「已安装的应用」中卸载 Ember Stage。音色库、工程及用户配置会保留。请不要把音色库放在程序安装目录中。
+
+这是独立开发的本地测试版本，与 Nord 无隶属或授权关系。安装包不含 Nord 采样库、预设包或固件。

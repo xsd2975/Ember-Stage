@@ -1,2 +1,60 @@
-# Ember-Stage
-An independent software instrument inspired by the Nord Stage 4, with support for official Nord sound libraries. Rust DSP and JUCE, VST3 and standalone for Windows.
+# Ember Stage
+
+A performance keyboard for **Windows x64**. Play two organ layers, two piano layers and three synth layers as a VST3 instrument or standalone application. The DSP engine is written in Rust. JUCE provides the C++ interface and plugin integration.
+
+This is an independent project inspired by the Nord Stage 4. It is not affiliated with, endorsed by or licensed by Clavia DMI AB. Hardware comparison is still in progress. No Nord samples, programs, update packages or extracted wavetables are included.
+
+![Ember Stage Studio view showing piano controls and spring reverb](Studio-preview.png)
+
+## Playing
+
+- **Stage 88** shows the instrument and keyboard zones. **Panel** gives a closer view. **Studio** groups the selected layer, its sound source and its effects on one screen.
+- Combine layers, switch between two scenes, split the keyboard into four zones and assign MIDI controllers or Morph ranges.
+- Start with the synthetic Drawbar Tine and Pad instruments. The build needs no Nord hardware or library. Optional content affects the sound, particularly sample playback and wavetable selection.
+- The Windows installer lets you select VST3, standalone and optional sounds in one window. [Ember Library](packaging/GettingStarted.txt) also works after setup.
+
+The [catalog](packaging/Catalog.tsv) contains metadata and links to the publisher's servers. Links may change. Use only files you have permission to use with this software. Check the applicable terms before downloading, importing or sharing anything. The project license does not cover third-party sound content.
+
+## Build on Windows
+
+Install Git, Visual Studio 2022 with Desktop development with C++ and a Windows SDK, CMake 3.24 or later, current stable Rust for x64 MSVC (1.88 or later) and PowerShell 7 x64. The packaging scripts also use Windows Installer and the .NET Framework 4.x compiler. Pre-rendered panel assets are included. Blender is optional.
+
+From the directory where you want the three sibling checkouts, run in PowerShell 7:
+
+```powershell
+git clone https://github.com/xsd2975/Ember-Stage.git
+git clone https://github.com/jmoo/drawbar.git
+git -C drawbar checkout --detach 10d39baa2172dcf837c75d23e6a93c157ca9ac39
+git clone --depth 1 --branch 9.0.2 https://github.com/juce-framework/JUCE.git JUCE
+Set-Location Ember-Stage
+.\dev.cmd cargo test --locked --release
+.\packaging\build.ps1
+```
+
+The last command builds and verifies the Windows installer under `dist\`. It does not install the plugin. To build development binaries instead, run:
+
+```powershell
+.\dev.cmd cargo build --locked --release
+.\host.cmd Ember_VST3 Ember_Standalone Smoke
+.\collect.ps1
+```
+
+Run `Release\Ember Stage.exe` or load the VST3 from `Release\`. Set `JUCE_ROOT` if JUCE lives elsewhere. The drawbar location is fixed by the Rust workspace paths. Some ignored tests and the full Smoke run require separately supplied fixtures or offline measurement data.
+
+## Help compare with hardware
+
+The [24 measurement groups](docs/Calibration-reference.md) document historical tests against a local OS 1.66 emulator. These measurements do not establish a match to a physical keyboard. See the [program comparison notes](docs/Stage-calibration.md) for known differences. The lab environment, recordings and external probes are excluded.
+
+If you have a Stage 4, please [open a hardware comparison](https://github.com/xsd2975/Ember-Stage/issues/new?template=hardware-comparison.md). Start with one dry layer and the same MIDI input on both sides. Change one control at a time. Report the OS version, sound name, settings and the difference you hear or measure. Please keep proprietary files out of reports.
+
+## 中文说明
+
+Ember Stage 是独立开发的 Windows 软件舞台键盘，提供 VST3 和独立版。支持双风琴、双钢琴、三层合成器、场景切换、分区、Morph 和 MIDI 学习。上面的 PowerShell 命令可直接构建带音色选择页的安装器。
+
+无需连接硬件即可使用内置的两款合成示例音色。仓库只提供官方下载目录和导入工具，采样、预设和系统更新包由使用者按适用条款另行取得。请先阅读[安装与音色库说明](packaging/GettingStarted.txt)。
+
+现有[分模块校准记录](docs/Calibration-reference.md)以模拟器为参照，尚未完成真机验收。欢迎用中文或英文[提交真机对照](https://github.com/xsd2975/Ember-Stage/issues/new?template=hardware-comparison.md)。写清音色、系统版本、键位、力度和差异就很有帮助，无需上传厂商文件。
+
+## License
+
+Original project code and artwork are released under [AGPL-3.0-only](LICENSE). See [third-party notices and research credits](THIRD_PARTY.md) for JUCE, drawbar, upstream research and content restrictions.
