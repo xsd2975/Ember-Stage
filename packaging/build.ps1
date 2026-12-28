@@ -4,12 +4,18 @@ param([string]$Work = "$env:TEMP\EmberStage-package", [switch]$ReuseBuild)
 $ErrorActionPreference='Stop'
 $repo=Split-Path $PSScriptRoot
 $Work=[IO.Path]::GetFullPath($Work)
-$oldEnv=@($env:EMBER_PACKAGE_DIR,$env:CARGO_TARGET_DIR,$env:RUSTFLAGS)
+$oldEnv=@($env:EMBER_PACKAGE_DIR,$env:CARGO_TARGET_DIR,$env:CARGO_ENCODED_RUSTFLAGS)
 Push-Location $repo
 try {
     $env:EMBER_PACKAGE_DIR=Join-Path $Work 'host'
     $env:CARGO_TARGET_DIR=Join-Path $Work 'rust'
-    $env:RUSTFLAGS='-C target-feature=+crt-static'
+    # Keep host-specific source and registry paths out of Rust panic messages.
+    # Unit separators preserve spaces in the checkout and user profile paths.
+    $flags=@('-C','target-feature=+crt-static')
+    foreach ($root in @($env:USERPROFILE,(Split-Path $repo),$env:CARGO_HOME) | Where-Object { $_ }) {
+        $flags+="--remap-path-prefix=$root=/build"
+    }
+    $env:CARGO_ENCODED_RUSTFLAGS=$flags -join [char]31
     if (!$ReuseBuild) {
         .\dev.cmd cargo build --locked --release
         if ($LASTEXITCODE) {throw "Rust release build failed"}
@@ -25,6 +31,10 @@ try {
     $juce=.\host.cmd --juce-dir
     if ($LASTEXITCODE) {throw "Cannot find JUCE"}
     Copy-Item -LiteralPath "$juce\LICENSE.md" -Destination "$payload\JUCE-LICENSE.md" -Force
+    Copy-Item -LiteralPath "$repo\LICENSE" -Destination "$payload\LICENSE" -Force
+    Copy-Item -LiteralPath "$repo\THIRD_PARTY.md" -Destination "$payload\THIRD_PARTY.md" -Force
+    Copy-Item -LiteralPath "$repo\packaging\VST3-SDK-LICENSE.txt" -Destination "$payload\VST3-SDK-LICENSE.txt" -Force
+    Copy-Item -LiteralPath "$repo\packaging\SOURCE-CODE.txt" -Destination "$payload\SOURCE-CODE.txt" -Force
     Copy-Item -LiteralPath "$PSScriptRoot\GettingStarted.txt" -Destination $payload -Force
     $csc="$env:windir\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
     & $csc /nologo /codepage:65001 /platform:x64 /optimize+ /target:winexe "/out:$payload\Ember Library.exe" /r:System.IO.Compression.dll /r:System.IO.Compression.FileSystem.dll /resource:packaging\Catalog.tsv,Catalog.tsv packaging\Library.cs packaging\LibraryForm.cs
@@ -41,6 +51,6 @@ try {
     "$((Get-FileHash -LiteralPath $setup).Hash.ToLowerInvariant())  $name" | Set-Content "$setup.sha256" -Encoding ascii
     Get-Item -LiteralPath $setup | Select-Object FullName,Length
 } finally {
-    $env:EMBER_PACKAGE_DIR,$env:CARGO_TARGET_DIR,$env:RUSTFLAGS=$oldEnv
+    $env:EMBER_PACKAGE_DIR,$env:CARGO_TARGET_DIR,$env:CARGO_ENCODED_RUSTFLAGS=$oldEnv
     Pop-Location
 }

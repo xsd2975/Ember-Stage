@@ -1,0 +1,6 @@
+Ember Stage source code
+https://github.com/xsd2975/Ember-Stage
+
+For a published release, use the source archive linked beside the installer
+on its GitHub release page. Follow README.md for dependency revisions and
+build instructions. See LICENSE and THIRD_PARTY.md for licensing notices.

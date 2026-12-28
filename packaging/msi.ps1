@@ -11,7 +11,11 @@ $files=@(
     @('Plugin','Ember Stage.vst3','EMBER.VST','VST','{F6258E15-D4EB-4F5D-B526-25DEE6E70FFA}'),
     @('Guide','GettingStarted.txt','START.TXT','APP','{97BF3E56-C35C-4B96-A188-7E6B112603D9}'),
     @('Drawbar','drawbar-LICENSE.txt','DRAWBAR.TXT','APP','{B6B495D9-63D4-4460-A838-68061409D928}'),
-    @('Juce','JUCE-LICENSE.md','JUCE.MD','APP','{77512015-5E1A-4B6B-A94F-E2F514B1D35E}')
+    @('Juce','JUCE-LICENSE.md','JUCE.MD','APP','{77512015-5E1A-4B6B-A94F-E2F514B1D35E}'),
+    @('Vst3','VST3-SDK-LICENSE.txt','VST3.TXT','APP','{7AE27F59-C61B-4DB2-9B73-35C8A027032B}'),
+    @('ProjectLicense','LICENSE','LICENSE.TXT','APP','{7E2B17A2-3B07-4DA5-9A0A-5B142DEEF35D}'),
+    @('ThirdParty','THIRD_PARTY.md','THIRD.TXT','APP','{4A8AE0AF-4F2D-45BA-9175-1AC8B55A7EE1}'),
+    @('Source','SOURCE-CODE.txt','SOURCE.TXT','APP','{9F215E1D-A8F6-4E9D-9C0F-33F10EBA1AE7}')
 )
 # Always pass an explicit allowlist. The developer's Release directory may contain user paths.
 $ddf=@('.OPTION EXPLICIT','.Set CabinetNameTemplate=Ember.cab','.Set DiskDirectoryTemplate=.','.Set Cabinet=on',
