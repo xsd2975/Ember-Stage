@@ -185,6 +185,15 @@ struct Network {
     odd: bool,
 }
 impl Network {
+    fn silent_clock(&mut self, p: &RoomParams) {
+        if !self.odd {
+            match &p.model {
+                Model::Plate(s) => self.plate.clock(s, p.lead),
+                Model::Spring(_) => self.spring.silent_clock(),
+            }
+        }
+        self.odd ^= p.synth;
+    }
     fn reset(&mut self) {
         self.spring.reset();
         self.plate.reset();
@@ -210,6 +219,7 @@ impl Network {
 }
 
 pub(super) struct Room {
+    excited: bool,
     engine: Network,
     clock: Converter,
     current: Option<(u8, bool, f64)>,
@@ -226,6 +236,7 @@ fn levels(amount: f32) -> Frame {
 impl Room {
     pub fn new() -> Self {
         Self {
+            excited: false,
             engine: Network {
                 spring: spring::Spring::new(),
                 plate: plate::Plate::new(),
@@ -240,6 +251,7 @@ impl Room {
         }
     }
     pub fn reset(&mut self) {
+        self.excited = false;
         self.engine.reset();
         self.clock.reset();
         self.current = None;
@@ -268,6 +280,21 @@ impl Room {
             self.control += 1.;
         }
         self.control -= p.control_step;
+        // Only a pristine tank can skip the sinc filters and feedback.
+        // A zero input after a note can still have a long, modulated tail.
+        if !self.excited && *frame == SILENCE {
+            if p.lead == 0 {
+                self.engine.silent_clock(p);
+            } else {
+                while self.clock.gap <= 0. {
+                    self.engine.silent_clock(p);
+                    self.clock.gap += 1. / p.ratio;
+                }
+                self.clock.gap -= 1.;
+            }
+            return;
+        }
+        self.excited = true;
         let wet = if p.lead == 0 {
             self.engine.sample(p, *frame)
         } else {
@@ -479,6 +506,26 @@ fn host_clock_is_bounded_and_reset_keeps_dry_signal_immediate() {
                 let mut y = [0.2, -0.4];
                 room.tick(&p, &mut y, 0.);
                 assert_eq!(y, [0.2, -0.4]);
+            }
+        }
+    }
+}
+
+#[test]
+fn first_attack_after_silence_keeps_chorale_phase_and_wet_ramp() {
+    for synth in [false, true] {
+        for (sr, kind) in [(44100., 0), (48000., 11), (RATE as f32, 9)] {
+            let p = RoomParams::new(sr, kind, 0).for_bus(synth);
+            let mut fast = Room::new();
+            let mut reference = Room::new();
+            reference.excited = true;
+            for i in 0..24000 {
+                let mut x = if i == 1079 { [1., -0.25] } else { SILENCE };
+                let mut y = x;
+                let amount = if i < 1000 { 0.1 } else { 0.95 };
+                fast.tick(&p, &mut x, amount);
+                reference.tick(&p, &mut y, amount);
+                assert_eq!(x, y, "{synth} {sr} {kind} {i}");
             }
         }
     }

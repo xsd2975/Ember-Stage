@@ -204,7 +204,7 @@ void mixTails(float *const *channels, int n, float volume, bool quad) {
             continue;
         float data[4][512];
         float *dest[] = {data[0], data[1], data[2], data[3]};
-        em_mix_outputs(t.voice, dest, n, volume, t.space, t.outputs.data(), quad);
+        em_mix_outputs(t.voice, dest, n, volume, t.space, t.outputs.data(), quad, renderPool.get());
         float peak = 0;
         const int64 stop = (int64)(rate * 30.);
         const float invFade = 20.f / (float)rate;

@@ -71,7 +71,7 @@ impl Vibrato {
             return None;
         }
         let mut block = Block {
-            octaves: [0.; 512],
+            values: [0.; 512],
             start: (self.delay * sr).round() as u32,
             slope: if self.mode == 2 {
                 1. / (self.fade * sr)
@@ -79,8 +79,14 @@ impl Vibrato {
                 0.
             },
         };
-        for v in &mut block.octaves[..n] {
-            *v = (self.phase * TAU).sin() as f32 * depth;
+        for v in &mut block.values[..n] {
+            let octaves = (self.phase * TAU).sin() as f32 * depth;
+            // Only delayed vibrato needs to scale depth per note.
+            *v = if block.slope == 0. {
+                octaves.exp2()
+            } else {
+                octaves
+            };
             self.phase = (self.phase + step).fract();
         }
         Some(block)
@@ -88,30 +94,44 @@ impl Vibrato {
 }
 
 pub(crate) struct Block {
-    octaves: [f32; 512],
+    values: [f32; 512],
     start: u32,
     slope: f32,
 }
 
 impl Block {
     pub fn ratio(&self, i: usize, age: &mut u32) -> f32 {
-        let gain = if self.slope == 0. {
-            1.
-        } else {
-            let elapsed = age.saturating_sub(self.start);
-            *age = age.saturating_add(1);
-            if elapsed == 0 {
-                return 1.;
-            }
-            (elapsed as f32 * self.slope).min(1.)
-        };
-        (self.octaves[i] * gain).exp2()
+        if self.slope == 0. {
+            return self.values[i];
+        }
+        let elapsed = age.saturating_sub(self.start);
+        *age = age.saturating_add(1);
+        if elapsed == 0 {
+            return 1.;
+        }
+        (self.values[i] * (elapsed as f32 * self.slope).min(1.)).exp2()
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn immediate_ratio_matches_per_note_formula_without_aging_keys() {
+        let mut vib = Vibrato::new(1, 74, 25, 0);
+        let mut age = 42;
+        let mut phase = 0f64;
+        for n in [256, 13, 512] {
+            let b = vib.block(48000., n, [0.; 3], false).unwrap();
+            for i in 0..n {
+                let expected = ((phase * TAU).sin() as f32 * (63. / (128. * 12.))).exp2();
+                assert_eq!(b.ratio(i, &mut age).to_bits(), expected.to_bits());
+                phase = (phase + vib.rate / 48000.).fract();
+            }
+        }
+        assert_eq!(age, 42);
+    }
+
     #[test]
     fn vibrato_display_follows_controller_and_phase() {
         for (mode, expected) in [(0, 0.), (1, 0.5), (2, 0.5), (3, 0.75), (4, 0.25), (5, 0.)] {

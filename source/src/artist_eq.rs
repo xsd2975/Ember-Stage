@@ -149,11 +149,15 @@ impl Channel {
     }
 }
 impl State {
-    pub(super) fn tick(&mut self, p: &Params, x: &mut [f32; 2]) {
+    pub(super) fn advance(&mut self, p: &Params) {
         let coeff = self.current.get_or_insert(p.target);
         if *coeff != p.target {
             coeff.approach(p.target, p.response);
         }
+    }
+    pub(super) fn tick(&mut self, p: &Params, x: &mut [f32; 2]) {
+        self.advance(p);
+        let coeff = self.current.as_ref().unwrap();
         for (c, v) in self.channels.iter_mut().zip(x) {
             if p.twice {
                 // Near-half-sample all-pass interpolation, no extra delay

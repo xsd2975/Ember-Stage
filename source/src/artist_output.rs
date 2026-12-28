@@ -4,6 +4,7 @@
 const DESTS: usize = 7;
 const AUTO: u8 = 8;
 struct OutputMix {
+    strips: Box<strip::Audio>,
     route: [u8; 7],
     cabinet: usize,
     buffers: Box<[[[f32; 512]; 2]; DESTS]>,
@@ -13,6 +14,7 @@ struct OutputMix {
 impl Default for OutputMix {
     fn default() -> Self {
         Self {
+            strips: Box::new([[[0.; 512]; 2]; 6]),
             route: [0, 0, 0, 0, 0, 0, AUTO],
             cabinet: 0,
             buffers: Box::new([[[0.; 512]; 2]; DESTS]),
@@ -25,14 +27,29 @@ impl OutputMix {
     fn start(&mut self) {
         self.active = 0;
     }
-    fn pair(&mut self, dest: usize, n: usize) -> (&mut [f32], &mut [f32]) {
+    fn prepare(&mut self, dest: usize, n: usize) {
         let [x, y] = &mut self.buffers[dest];
         if self.active & (1 << dest) == 0 {
             x[..n].fill(0.);
             y[..n].fill(0.);
             self.active |= 1 << dest;
         }
+    }
+    fn pair(&mut self, dest: usize, n: usize) -> (&mut [f32], &mut [f32]) {
+        self.prepare(dest, n);
+        let [x, y] = &mut self.buffers[dest];
         (&mut x[..n], &mut y[..n])
+    }
+    fn strip_pair(
+        &mut self,
+        j: usize,
+        dest: usize,
+        n: usize,
+    ) -> (&mut [f32], &mut [f32], &[f32], &[f32]) {
+        self.prepare(dest, n);
+        let [l, r] = &mut self.buffers[dest];
+        let [x, y] = &self.strips[j];
+        (&mut l[..n], &mut r[..n], &x[..n], &y[..n])
     }
     fn finish(&self, out: &mut [&mut [f32]; 4], quad: bool) {
         for channel in out.iter_mut() {
@@ -73,13 +90,14 @@ impl Artist {
         quad: bool,
         volume: f32,
         space: f32,
+        pool: Option<&strip::Dispatch>,
     ) {
         self.extern_notes.clear();
         let mut at = 0;
         while at < l.len() {
             self.tempo = self.clock.tempo(self.saved_tempo).1;
             let end = at + self.schedule(l.len() - at, at);
-            self.render_span(end - at, volume, space);
+            self.render_span(end - at, volume, space, pool);
             self.outputs.finish(
                 &mut [
                     &mut l[at..end],
@@ -97,6 +115,24 @@ impl Artist {
         }
     }
 }
+/// Smoke diagnostic, called between blocks. Pack the number of distinct
+/// held keys and their sounding voices for one piano or sampled synth.
+#[no_mangle]
+pub extern "C" fn em_held_counts(a: &Artist, index: usize) -> u32 {
+    let Some(Some(bank)) = a.banks.get(index) else {
+        return 0;
+    };
+    let mut keys = 0u128;
+    let mut voices = 0;
+    for v in &bank.voices {
+        if v.held && v.strength() > 0. {
+            keys |= 1u128 << v.key;
+            voices += 1;
+        }
+    }
+    (keys.count_ones() << 16) | voices
+}
+
 /// Read the previous host block on the audio thread. A null pointer turns
 /// measurement off when the Stage mixer isn't visible.
 /// # Safety
@@ -114,6 +150,11 @@ pub unsafe extern "C" fn em_layer_peaks(a: &mut Artist, out: *mut f32) {
 /// # Safety
 /// channels must point to four disjoint writable buffers of n samples.
 /// routes holds seven destination codes (Organ, Pno A/B, Syn A/B/C, Rotary).
+/// A non-null dispatcher must synchronously invoke each job exactly once,
+/// join all jobs on return, and retain no references. The last argument to invoke
+/// reserves that many workers from the end of the non-null voice list.
+/// Each reserved worker is distinct, unavailable to strip jobs and must
+/// synchronously join its two split callbacks before returning.
 #[no_mangle]
 pub unsafe extern "C" fn em_mix_outputs(
     a: &mut Artist,
@@ -123,6 +164,7 @@ pub unsafe extern "C" fn em_mix_outputs(
     space: f32,
     routes: *const u8,
     quad: u8,
+    pool: *const strip::Dispatch,
 ) {
     if n > 512 {
         return;
@@ -141,6 +183,7 @@ pub unsafe extern "C" fn em_mix_outputs(
         quad != 0,
         volume,
         space,
+        pool.as_ref(),
     );
 }
 

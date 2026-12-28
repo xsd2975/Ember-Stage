@@ -106,6 +106,10 @@ impl Spring {
         self.filters.fill([0.; 2]);
         self.dispersion.fill([0.; 2]);
     }
+    pub(super) fn silent_clock(&mut self) {
+        // This cursor also determines when the dispersion states are flushed.
+        self.drive.put([0.; 2]);
+    }
     pub fn tick(&mut self, p: &Params, frame: Frame, advance: usize) -> Frame {
         // Advance only the initial excitation to absorb the sample-rate
         // converter's lookahead. Neither feedback path changes length.

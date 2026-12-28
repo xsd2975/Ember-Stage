@@ -43,6 +43,12 @@ The last command builds and verifies the Windows installer under `dist\`. It doe
 
 Run `Release\Ember Stage.exe` or load the VST3 from `Release\`. Set `JUCE_ROOT` if JUCE lives elsewhere. The drawbar location is fixed by the Rust workspace paths. Some ignored tests and the full Smoke run require separately supplied fixtures or offline measurement data.
 
+## Performance
+
+Each instance can use up to seven render threads including the host audio thread, capped by the physical core count. Set `EMBER_RENDER_THREADS` before launching the host to lower the limit. Use `1` to compare with serial rendering.
+
+The [preset and multi-instance tests](source/Tests/Performance/) and [seven-layer stress test](source/Tests/Stress/) include MIDI exercises, FL Studio instructions and offline measurements. The stress preset references separately installed samples. Start with the monitor volume low. The [Rust benchmarks](source/Polyphony.md) measure the engine alone.
+
 ## Help compare with hardware
 
 The [24 measurement groups](docs/Calibration-reference.md) document historical tests against a local OS 1.66 emulator. These measurements do not establish a match to a physical keyboard. See the [program comparison notes](docs/Stage-calibration.md) for known differences. The lab environment, recordings and external probes are excluded.

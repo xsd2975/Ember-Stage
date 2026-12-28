@@ -190,6 +190,8 @@ fn piano_budget_rejects_before_decode_and_can_retry() {
 
 #[derive(Clone, Copy, Default)]
 struct Voice {
+    strike_id: u64,
+    secondary: bool,
     filter: artist::filter::Filter,
     envelope: artist::Envelope,
     pan: [f32; 2],
@@ -249,6 +251,7 @@ pub struct Engine {
     map: Vec<Vec<usize>>,
     keys: [(usize, f64); 128],
     ch: usize,
+    strike_id: u64,
     voices: [Voice; VOICES],
     pedal: bool,
     sr: f64,
@@ -270,6 +273,7 @@ impl Engine {
             map: vec![vec![]; 384],
             keys: [(128, 1.); 128],
             ch,
+            strike_id: 0,
             voices: [Voice::default(); VOICES],
             pedal: false,
             sr: 44100.,
@@ -528,7 +532,19 @@ impl Engine {
             } else {
                 self.keys[other].1 * ((key as f64 - other as f64) / 12.).exp2()
             };
-            self.start_recording(id, key, vel, channel, gain, false, [l, r], detune, v, rate);
+            self.start_recording(
+                id,
+                key,
+                vel,
+                channel,
+                gain,
+                false,
+                [l, r],
+                detune,
+                v,
+                rate,
+                false,
+            );
             self.start_recording(
                 higher,
                 key,
@@ -540,6 +556,7 @@ impl Engine {
                 1. / detune,
                 v,
                 step,
+                true,
             );
             return;
         }
@@ -557,11 +574,17 @@ impl Engine {
                 (id, [0.; 2], 1., key),
                 (id, [0.; 2], 1., key),
             ]);
-            let player = self.sample_player.as_mut().unwrap();
+            let mut secondary = false;
             for (layer, (id, pan, ratio, source_key)) in voices.into_iter().enumerate() {
-                if pan != [0.; 2] {
-                    player.start(
-                        &mut self.voices,
+                if pan != [0.; 2] && self.samples[id].zone.is_some() {
+                    let Some(i) = self.voice_slot(secondary, false) else {
+                        break;
+                    };
+                    self.sample_player.as_mut().unwrap().start(
+                        &mut self.voices[i],
+                        i,
+                        self.strike_id,
+                        secondary,
                         &self.samples[id],
                         self.sr,
                         self.mode,
@@ -576,12 +599,72 @@ impl Engine {
                         source_key,
                         self.unison,
                     );
+                    secondary = true;
                 }
             }
             return;
         }
-        self.start_recording(id, key, vel, channel, gain, up, [1.; 2], 1., v, rate)
+        self.start_recording(id, key, vel, channel, gain, up, [1.; 2], 1., v, rate, false)
     }
+    // Readers for one strike share an age. A new attack can have the
+    // same initial level as every tail (or a lower one than every held
+    // key), so level alone cannot decide which slot to recycle.
+    fn voice_slot(&mut self, secondary: bool, up: bool) -> Option<usize> {
+        if !secondary {
+            self.strike_id = self.strike_id.wrapping_add(1);
+        }
+        let mut best = None;
+        for (i, v) in self.voices.iter().enumerate() {
+            if v.strength() <= 0. {
+                return Some(i);
+            }
+            // Key-up noise must not cut the main release. Extra unison
+            // readers must not displace a sustained or held primary.
+            let released = !v.held && !v.pedal && !v.captured;
+            if up && !(v.up || (released && v.secondary)) {
+                continue;
+            }
+            if secondary && (v.strike_id == self.strike_id || (!released && !v.secondary)) {
+                continue;
+            }
+            let rank = match (released, v.secondary, v.held) {
+                _ if v.up => 0,
+                (true, true, _) => 1,
+                (true, false, _) => 2,
+                (false, true, false) => 3,
+                (false, true, true) => 4,
+                (false, false, false) => 5,
+                (false, false, true) => 6,
+            };
+            let score = (rank, v.strike_id, i);
+            if best.is_none_or(|old| score < old) {
+                best = Some(score);
+            }
+        }
+        if let Some((_, strike, i)) = best {
+            if self.voices[i].secondary {
+                self.centre_strike(strike);
+            }
+            Some(i)
+        } else {
+            if secondary {
+                self.centre_strike(self.strike_id);
+            }
+            None
+        }
+    }
+
+    // A two-head unison often has opposite pans. Preserve the remaining
+    // head's stereo power without biasing a saturated chord to one side.
+    fn centre_strike(&mut self, strike: u64) {
+        for v in &mut self.voices {
+            if v.strike_id == strike && v.pan[0] != v.pan[1] {
+                let [l, r] = v.pan;
+                v.pan = [((l * l + r * r) * 0.5).sqrt(); 2];
+            }
+        }
+    }
+
     fn start_recording(
         &mut self,
         id: usize,
@@ -594,9 +677,9 @@ impl Engine {
         ratio: f64,
         v: f32,
         rate: f64,
+        secondary: bool,
     ) {
         let root = self.keys[key as usize].0;
-        let s = &self.samples[id];
         let amp = if up {
             0.28 * self.p[5] * self.key_up[key as usize]
         } else if self.piano.active {
@@ -607,12 +690,13 @@ impl Engine {
         if amp == 0. {
             return;
         }
-        let slot = self
-            .voices
-            .iter_mut()
-            .min_by(|a, b| a.level.total_cmp(&b.level))
-            .unwrap();
-        *slot = Voice {
+        let Some(i) = self.voice_slot(secondary, up) else {
+            return;
+        };
+        let s = &self.samples[id];
+        self.voices[i] = Voice {
+            strike_id: self.strike_id,
+            secondary,
             filter: Default::default(),
             envelope: Default::default(),
             pan,
@@ -812,6 +896,7 @@ impl Engine {
             _ => {
                 self.sostenuto = false;
                 self.voices.fill(Voice::default());
+                self.strike_id = 0;
                 self.pedal = false;
                 self.tone = [0.; 2];
                 self.piano.reset();
@@ -823,7 +908,7 @@ impl Engine {
     }
     #[cfg(test)]
     fn render(&mut self, l: &mut [f32], r: &mut [f32]) {
-        self.render_with_vibrato(l, r, None, None, None)
+        self.render_with_vibrato(l, r, None, None, None, None)
     }
     fn render_with_vibrato(
         &mut self,
@@ -832,9 +917,10 @@ impl Engine {
         vibrato: Option<&vibrato::Block>,
         filter: Option<artist::filter::Sweep>,
         modulation: Option<(&[f32], &[f32])>,
+        helper: Option<&mut artist::VoiceWorker>,
     ) {
         if self.sample_player.is_some() {
-            self.render_samples(l, r, vibrato, filter, modulation)
+            self.render_samples(l, r, vibrato, filter, modulation, helper)
         } else if self.piano.active && self.piano.sound.is_some() {
             self.render_piano(l, r)
         } else {
@@ -914,7 +1000,7 @@ impl Engine {
                 continue;
             }
             let s = &self.samples[v.id];
-            let sweep = filter.map(|p| p.note(v.key, artist::velocity::envelope(v.vel)));
+            let mut sweep = filter.map(|p| p.note(v.key, artist::velocity::envelope(v.vel)));
             let velocity_gain = self
                 .synth_adr
                 .map_or(1., |(_, setting)| artist::velocity::amp(setting, v.vel));
@@ -971,7 +1057,7 @@ impl Engine {
                 } else {
                     [gain * pair[0] * v.pan[0], gain * pair[1] * v.pan[1]]
                 };
-                if let Some(p) = &sweep {
+                if let Some(p) = &mut sweep {
                     v.filter.process(
                         p,
                         gated,

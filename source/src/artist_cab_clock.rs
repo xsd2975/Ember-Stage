@@ -287,6 +287,7 @@ impl Default for Line {
 
 #[derive(Default)]
 pub(in super::super) struct Stream {
+    excited: bool,
     lines: Box<[Line; 2]>,
     current: usize,
     pos: usize,
@@ -337,12 +338,28 @@ impl Line {
 impl Stream {
     pub(in super::super) fn reset(&mut self) {
         if self.active {
+            self.excited = false;
             *self.lines = Default::default();
             self.current = 0;
             self.pos = 0;
             self.phase = 0.;
             self.active = false;
         }
+    }
+
+    pub(in super::super) fn pristine(&self) -> bool {
+        !self.excited
+    }
+
+    pub(in super::super) fn silent_clock(&mut self, path: Path<'_>, mut front: impl FnMut()) {
+        // The circular buffers contain only zeros until first excitation.
+        // Still advance the preamp controls and fractional DSP clock.
+        self.active = true;
+        while self.phase <= 1e-10 {
+            front();
+            self.phase += 1.;
+        }
+        self.phase -= path.step;
     }
 
     pub(in super::super) fn process(
@@ -353,6 +370,7 @@ impl Stream {
         mut front: impl FnMut(&mut [f32; 2]),
     ) {
         self.active = true;
+        self.excited = true;
         self.current = self.current.wrapping_sub(1) & (INPUT - 1);
         for (c, line) in self.lines.iter_mut().enumerate() {
             line.input[self.current] = frame[c];

@@ -118,6 +118,12 @@ impl Params {
 }
 
 impl Amp {
+    pub fn silent_preamp(&mut self, p: &Params) {
+        self.eq.advance(&p.eq);
+        if let Some(pre) = &p.pre {
+            self.pre.advance(pre);
+        }
+    }
     pub fn preamp(&mut self, p: &Params, x: &mut [f32; 2]) -> Option<[f32; 2]> {
         self.eq.tick(&p.eq, x);
         self.pre.tick_pair(p.pre.as_ref()?, x)

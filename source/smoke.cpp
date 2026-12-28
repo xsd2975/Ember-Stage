@@ -1,6 +1,8 @@
 #define EMBER_PANEL_TEST 1
 #include "plugin.cpp"
 #include <iostream>
+#include "smoke_stress.h"
+#include "smoke_play.h"
 #if JUCE_WINDOWS
 #define NOGDI
 #include <windows.h>
@@ -97,17 +99,18 @@ int main(int argc, char **argv) {
             throw 2;
         return levels;
     };
-    auto waitProgram = [&] {
-        for (int i = 0; i < 3000 && p.busy(); ++i)
+    auto waitFor = [](Piano &instrument) {
+        for (int i = 0; i < 3000 && instrument.busy(); ++i)
             Thread::sleep(10);
-        auto title = p.currentPreset();
-        if (p.busy() || !p.programReady() || title.startsWith("Load failed") ||
+        auto title = instrument.currentPreset();
+        if (instrument.busy() || !instrument.programReady() || title.startsWith("Load failed") ||
             title.startsWith("Edit failed")) {
             std::cerr << "Program not ready: " << title << std::endl;
             return false;
         }
         return true;
     };
+    auto waitProgram = [&] { return waitFor(p); };
     const auto init = p.initProgram();
     if (!waitProgram() || p.artistPath() != init.getFullPathName() ||
         p.currentPreset() != (p.hasInit() ? "White Grand M" : "Init Tine") || p.scene != 0 ||
@@ -115,6 +118,14 @@ int main(int argc, char **argv) {
         return 101;
     std::cout << p.currentPreset() << " ready in " << Time::getMillisecondCounterHiRes() - initStart << " ms"
               << std::endl;
+    if (argc == 4 && String(argv[1]) == "--play-bench")
+        return play::run(p, waitFor, argv[2], String(argv[3]).getIntValue());
+    if (argc == 2 && String(argv[1]) == "--make-stress")
+        return stress::create(p, waitProgram);
+    if (argc == 2 && String(argv[1]) == "--stress-loop")
+        return stress::loop(p, waitProgram, [&](size_t i) { return em_held_counts(p.artist, i); });
+    if ((argc == 2 || argc == 3) && String(argv[1]) == "--stress")
+        return stress::run(p, waitProgram, argc == 3 ? String(argv[2]).getIntValue() : 128);
     if (argc == 2 && String(argv[1]) == "--synth-load")
         return timeSynthSwitches(p);
 #if JUCE_WINDOWS

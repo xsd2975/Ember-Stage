@@ -207,6 +207,7 @@ pub extern "C" fn em_inherit_edit(new: &mut Artist, old: &mut Artist, changed: u
         }
         if let (Some(s), Some(t)) = (&mut new.banks[i - 2], &mut old.banks[i - 2]) {
             swap(&mut s.voices, &mut t.voices);
+            swap(&mut s.strike_id, &mut t.strike_id);
             if let (Some(next), Some(prior)) = (&mut s.sample_player, &mut t.sample_player) {
                 next.inherit(prior);
             }

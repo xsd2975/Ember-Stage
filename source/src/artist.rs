@@ -1,4 +1,7 @@
 use super::*;
+#[cfg(test)]
+#[path = "artist_bench.rs"]
+mod bench;
 use drawbar_format::{
     bits::Packed,
     formats::ns4::{self, Program},
@@ -343,7 +346,7 @@ mod mono;
 pub(crate) mod velocity;
 #[path = "artist_voice.rs"]
 mod voice;
-pub(crate) use voice::{Adr, Converter, Envelope};
+pub(crate) use voice::{Adr, Converter, Envelope, SampleConverter, SAMPLE_WIDTH};
 #[path = "artist_speaker.rs"]
 mod speaker;
 #[path = "artist_wave.rs"]
@@ -351,6 +354,9 @@ mod wave;
 include!("artist_editor.rs");
 include!("artist_hold.rs");
 include!("artist_midi.rs");
+#[path = "artist_strip.rs"]
+mod strip;
+pub(crate) use strip::VoiceWorker;
 include!("artist_output.rs");
 fn layer_fx(p: &Program) -> [&ns4::FxChain; 6] {
     [
@@ -896,7 +902,7 @@ impl Artist {
     fn render(&mut self, l: &mut [f32], r: &mut [f32], volume: f32, space: f32) {
         let mut c = [0.; 512];
         let mut d = [0.; 512];
-        self.render_outputs([l, r, &mut c, &mut d], false, volume, space);
+        self.render_outputs([l, r, &mut c, &mut d], false, volume, space, None);
     }
     fn schedule(&mut self, mut frames: usize, at: usize) -> usize {
         let sr = self.sr;
@@ -966,193 +972,19 @@ impl Artist {
         }
         frames
     }
-    fn render_span(&mut self, n: usize, volume: f32, space: f32) {
+    fn render_span(&mut self, n: usize, volume: f32, space: f32, pool: Option<&strip::Dispatch>) {
         self.outputs.start();
+        let routes = self.render_strips(n, volume, space, pool);
         let mut auto = None;
         let mut fallback = None;
         let sr = self.sr;
         let p = &self.p;
         let panel = self.panel;
-        let fxs = layer_fx(p);
         let mut send = [0.; 512];
         let mut connected = false;
-        let swell = if self.sound[7] != 0 {
-            self.cc[2]
-        } else if self.sound[8] == 0 {
-            self.swell
-        } else {
-            1.
-        };
-        let mut left = [0.; 512];
-        let mut right = [0.; 512];
-        for j in 0..6 {
-            let x = &mut left[..n];
-            let y = &mut right[..n];
-            x.fill(0.);
-            y.fill(0.);
-            let level = |i: usize| {
-                modulated(
-                    panel.levels[UI[i]] as f32 / 127.,
-                    self.level_mod[i],
-                    self.cc,
-                )
-                .powi(2)
-            };
-            let mut vol = 1.;
-            let mut scale = 1.;
-            let mut pan = 0.;
-            let mut voice = None;
-            if j == 0 {
-                if self.organs.iter().all(Option::is_none) {
-                    continue;
-                }
-                for i in 0..2 {
-                    if let Some(o) = &mut self.organs[i] {
-                        let mut args = [0u8; 12];
-                        let org = [&p.organ_a, &p.organ_b][i];
-                        args[..9].copy_from_slice(&if i == 0 { panel.bars } else { bars(org) });
-                        o.options(self.organ_options & (1 << i) != 0, swell * swell);
-                        o.registration(
-                            org,
-                            raw(p.organ_vib_chorus_type),
-                            self.cc,
-                            self.midi.bend[i] + self.midi.fine_semitones * 0.5,
-                        );
-                        args[11] = 100;
-                        // The two manuals add into one shared FX bus. Measure
-                        // each contribution without changing the actual sum.
-                        if let Some(peaks) = self.layer_peaks.as_mut() {
-                            let mut before = [0.; 512];
-                            before[..n].copy_from_slice(x);
-                            o.render(x, y, sr, &args, volume * level(i));
-                            let peak = x.iter().zip(before.iter()).fold(0_f32, |v, (a, b)| {
-                                v.max((a - b).abs())
-                            });
-                            peaks[UI[i]] = peaks[UI[i]].max(peak * 0.177828);
-                        } else {
-                            o.render(x, y, sr, &args, volume * level(i));
-                        }
-                    }
-                }
-            } else {
-                let i = j + 1;
-                if matches!(panel.kinds[UI[i]], 0 | EXTERN_KIND) {
-                    continue;
-                }
-                vol = level(i);
-                let mut pitch;
-                let mut vibrato = None;
-                let mut modulation = lfo::Block::default();
-                if j >= 3 {
-                    let idx = j - 3;
-                    vibrato = self.vibrato[idx].block(sr, n, self.cc, self.vib_pedal);
-                    let a = [
-                        &p.synth_a_performance,
-                        &p.synth_b_performance,
-                        &p.synth_c_performance,
-                    ][idx];
-                    let v = [&p.synth_a_voice, &p.synth_b_voice, &p.synth_c_voice][idx];
-                    voice = Some(v);
-                    pan = self.pan[idx];
-                    pitch = signed(raw(v.pitch_coarse), 6) as f32
-                        + signed(raw(v.pitch_fine), 7) as f32 / 100.
-                        + self.midi.fine_semitones;
-                    if self.midi.bend[i] != 0. {
-                        pitch += [
-                            1., 2., 3., 4., 5., 7., 10., 12., 24., 2., 2., 2., 2., 2., 2., 2.,
-                        ][raw(a.pitch_stick_range) as usize]
-                            * self.midi.bend[i]
-                    }
-                    self.lfo[idx].align(self.clock.beat);
-                    self.lfo[idx].render(
-                        v,
-                        self.cc,
-                        sr,
-                        self.clock.grid_bpm(self.tempo),
-                        n,
-                        &mut modulation,
-                    );
-                    if let Some(m) = &mut self.mono[idx] {
-                        m.render(sr, &mut modulation.pitch[..n])
-                    }
-                    if let Some(s) = &mut self.oscillators[idx] {
-                        // The first poly analog slot is ~0.91 cent sharp.
-                        // The dedicated mono/legato slot is at concert pitch.
-                        if self.mono[idx].is_some() && raw(v.analog_type_knob_1) == 0 {
-                            pitch -= 0.00912;
-                        }
-                        s.render(v, x, y, sr, self.cc, pitch, &modulation, vibrato.as_ref());
-                        voice = None; // Already filtered per note.
-                        scale = volume;
-                    }
-                } else {
-                    pitch = 2. * self.midi.bend[i] + self.midi.fine_semitones
-                }
-                if let Some(e) = &mut self.banks[j - 1] {
-                    if let Some(player) = &e.sample_player {
-                        pitch -= player.fine as f32 / 100.;
-                        scale = volume;
-                    }
-                    e.pitch_ratio = 2f64.powf(pitch as f64 / 12.);
-                    let sweep = voice.and_then(|v| filter::Sweep::new(v, sr, self.cc));
-                    e.render_with_vibrato(
-                        x,
-                        y,
-                        vibrato.as_ref(),
-                        sweep,
-                        voice.map(|_| (&modulation.pitch[..], &modulation.cutoff[..])),
-                    );
-                }
-            }
-            if j >= 3 {
-                let idx = j - 3;
-                let a = [
-                    &p.synth_a_performance,
-                    &p.synth_b_performance,
-                    &p.synth_c_performance,
-                ][idx];
-                if a.arpeggiator_run_enabled && raw(a.arpeggiator_mode) == 2 {
-                    self.arps[idx].gate(x, y, sr);
-                }
-                self.arps[idx].finish(x, y, sr);
-            }
-            // Match the relative source levels at the final strip. The
-            // faders retain their independently measured quadratic response.
-            self.buses[j].scale = scale * match j {
-                0 => 0.177828,     // Organ -15 dB
-                1 | 2 => 0.273842, // Piano -11.25 dB
-                _ => 1.,
-            };
-            let routed = if j == 0 {
-                panel.rotary != 0
-            } else {
-                p.fx_enabled && fxs[j].amp_sim_eq_enabled && raw(fxs[j].amp_sim_eq_mode) == 7
-            };
+        for (j, route) in routes.into_iter().enumerate() {
+            let Some(routed) = route else { continue };
             let dest = self.outputs.route[j] as usize;
-            self.buses[j].mono = !routed && (2..=5).contains(&dest);
-            self.buses[j].synth = j >= 3;
-            if !p.fx_enabled {
-                self.buses[j].dry(x, y, vol, pan, sr);
-            } else {
-                self.buses[j].grid = Some((self.clock.beat, self.clock.grid_bpm(self.tempo)));
-                self.buses[j].mix(
-                    fxs[j],
-                    self.cc,
-                    sr,
-                    x,
-                    y,
-                    vol,
-                    pan,
-                    space / 0.16,
-                    self.tempo,
-                );
-            }
-            if j != 0 {
-                if let Some(peaks) = self.layer_peaks.as_mut() {
-                    let peak = &mut peaks[UI[j + 1]];
-                    *peak = x.iter().chain(y.iter()).fold(*peak, |v, s| v.max(s.abs()));
-                }
-            }
             // Feed a single preamp after layer effects, local reverb and level.
             if routed {
                 let bit = if j == 0 { 24 } else { 1 << UI[j + 1] };
@@ -1161,9 +993,18 @@ impl Artist {
                     auto.get_or_insert(dest);
                 }
             }
-            let (l, r) = self.outputs.pair(dest, n);
+            let (l, r, x, y) = self.outputs.strip_pair(j, dest, n);
             let target = routed as u8 as f32;
             let wet = self.sends[j].get_or_insert(target);
+            // Keep running the ramp after disconnecting the rotary cabinet.
+            // Once dry, the bus only needs a stereo add.
+            if !routed && *wet == 0. {
+                for i in 0..n {
+                    l[i] += x[i];
+                    r[i] += y[i];
+                }
+                continue;
+            }
             connected |= routed || *wet > 0.;
             let step = 1. / (0.004 * sr);
             for i in 0..n {

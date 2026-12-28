@@ -471,6 +471,7 @@ impl EchoLine {
 }
 
 pub(super) struct Delay {
+    excited: bool,
     line: EchoLine,
     effect: modulation::Mod2,
     diffusion: [Line; 4],
@@ -488,6 +489,7 @@ pub(super) struct Delay {
 impl Delay {
     pub fn new() -> Self {
         Self {
+            excited: false,
             line: EchoLine::new(),
             effect: modulation::Mod2::new(),
             diffusion: std::array::from_fn(|i| Line::new(if i == 0 { 16384 } else { 4096 })),
@@ -502,6 +504,7 @@ impl Delay {
         }
     }
     pub fn reset(&mut self) {
+        self.excited = false;
         self.line.reset();
         self.effect.reset();
         for line in &mut self.diffusion {
@@ -581,6 +584,25 @@ impl Delay {
             self.lag = target;
             self.fade = 0.;
         }
+        // No previous writes: the input and output peak meters are zero,
+        // record gain is unity, and neither diffusion nor the taps can ring.
+        // Keep animated post effects and all parameter clocks running.
+        if !self.excited && *x == [0.; 2] {
+            self.fade = (self.fade + p.step).min(1.);
+            self.record.frame += 1;
+            if self.record.frame >= p.call {
+                self.record.frame = 0;
+            }
+            self.record.meter_frame += 1;
+            if self.record.meter_frame >= p.block {
+                self.record.meter_frame = 0;
+            }
+            if self.post_mode != p.effect || matches!(p.effect, 2..=7) {
+                self.post(p, x);
+            }
+            return;
+        }
+        self.excited = true;
         let read = |extra| {
             let mut now = self.line.tap(self.lag as f32 + extra);
             if self.fade < 1. {
@@ -629,6 +651,28 @@ impl Delay {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn initial_silence_preserves_echo_clocks() {
+        for effect in 0..=11 {
+            let mut fast = Delay::new();
+            let mut reference = Delay::new();
+            reference.excited = true;
+            for (n, amount) in [(137, 0.3), (301, 0.7), (12000, 0.4)] {
+                let p = Params::new(48000., 0.05, true, true, effect, amount, 0.7, 3);
+                for i in 0..n {
+                    let mut x = if n == 12000 && i == 0 {
+                        [0.6, -0.2]
+                    } else {
+                        [0.; 2]
+                    };
+                    let mut y = x;
+                    fast.tick(&p, &mut x);
+                    reference.tick(&p, &mut y);
+                    assert_eq!(x, y, "effect {effect}, frame {i}");
+                }
+            }
+        }
+    }
     #[test]
     #[ignore = "offline comparison against local SHARC FX captures"]
     fn delay_taps() {

@@ -163,43 +163,59 @@ impl Reader {
 // from transparent mono and stereo instruments. Use f64 for the feedback.
 #[derive(Clone, Default)]
 struct Doubler {
-    delay: [f64; 6],
-    bright: [f64; 6],
+    // Adjacent L/R values allow the two recurrences to run in parallel.
+    delay: [[f64; 2]; 5],
+    bright: [[f64; 2]; 5],
 }
 impl Doubler {
-    fn process(&mut self, mut x: f64, bright: bool, channel: usize) -> [f32; 2] {
+    #[inline]
+    fn process(&mut self, input: [f64; 2], bright: bool) -> [[f32; 2]; 2] {
         // Keep the colour filter warm across live edits. Even with mono
         // recordings Bright introduces a consistent 0.2 dB L/R difference.
-        let b = &mut self.bright;
-        b.rotate_right(1);
-        b[0] = x + 1.924728719309437 * b[1] - 0.261271944940465 * b[2] - 1.219392003157754 * b[3]
-            + 0.513686895574517 * b[4]
-            + 0.042227148116601 * b[5];
-        if bright {
-            x = (2.334915248487508 * b[0] - 5.381790615726916 * b[1]
-                + 2.249106853071547 * b[2]
-                + 2.647137523064809 * b[3]
-                - 2.183299805220219 * b[4]
-                + 0.333937680308986 * b[5])
-                * [1.01157945426, 0.98855309466][channel];
-        }
-        let b = &mut self.delay;
-        b.rotate_right(1);
-        b[0] = x - 2.09622666 * b[1] - 1.5444633 * b[2] - 0.438936952 * b[3] - 0.029918645 * b[4]
-            + 0.002157075 * b[5];
+        let [a, b, c, d, e] = self.bright;
+        let colour = std::array::from_fn(|i| {
+            input[i] + 1.924728719309437 * a[i]
+                - 0.261271944940465 * b[i]
+                - 1.219392003157754 * c[i]
+                + 0.513686895574517 * d[i]
+                + 0.042227148116601 * e[i]
+        });
+        self.bright = [colour, a, b, c, d];
+        let x = if bright {
+            std::array::from_fn(|i| {
+                (2.334915248487508 * colour[i] - 5.381790615726916 * a[i]
+                    + 2.249106853071547 * b[i]
+                    + 2.647137523064809 * c[i]
+                    - 2.183299805220219 * d[i]
+                    + 0.333937680308986 * e[i])
+                    * [1.01157945426, 0.98855309466][i]
+            })
+        } else {
+            input
+        };
+        let [a, b, c, d, e] = self.delay;
+        let y = std::array::from_fn(|i| {
+            x[i] - 2.09622666 * a[i] - 1.5444633 * b[i] - 0.438936952 * c[i] - 0.029918645 * d[i]
+                + 0.002157075 * e[i]
+        });
+        self.delay = [y, a, b, c, d];
         [
-            (0.039579748 * b[0]
-                + 0.462571064 * b[1]
-                + 1.11747941 * b[2]
-                + 0.937845597 * b[3]
-                + 0.253197370 * b[4]
-                - 0.000116800 * b[5]) as f32,
-            (0.177629005 * b[0]
-                + 0.830113287 * b[1]
-                + 1.16142475 * b[2]
-                + 0.576030883 * b[3]
-                + 0.063662217 * b[4]
-                - 0.007198534 * b[5]) as f32,
+            std::array::from_fn(|i| {
+                (0.039579748 * y[i]
+                    + 0.462571064 * a[i]
+                    + 1.11747941 * b[i]
+                    + 0.937845597 * c[i]
+                    + 0.253197370 * d[i]
+                    - 0.000116800 * e[i]) as f32
+            }),
+            std::array::from_fn(|i| {
+                (0.177629005 * y[i]
+                    + 0.830113287 * a[i]
+                    + 1.16142475 * b[i]
+                    + 0.576030883 * c[i]
+                    + 0.063662217 * d[i]
+                    - 0.007198534 * e[i]) as f32
+            }),
         ]
     }
 }
@@ -256,8 +272,8 @@ impl LoopMotion {
 struct State {
     reader: Reader,
     tuning: (i8, f64),
-    converter: artist::Converter,
-    up: [Doubler; 2],
+    converter: artist::SampleConverter,
+    up: Doubler,
     next: Option<[f32; 2]>,
     delay: u8,
     filter: Response,
@@ -268,6 +284,9 @@ struct State {
 #[derive(Clone)]
 pub(super) struct Player {
     states: Vec<State>,
+    // The upper half renders to individual buffers so the sum retains
+    // exactly the same order as a single-threaded strip. Allocate on load.
+    scratch: Vec<[[f32; 512]; 2]>,
     style: Style,
     levels: [u32; 128],
     same_recording: bool,
@@ -283,6 +302,7 @@ impl Player {
         artist::Converter::prepare();
         Self {
             states: vec![State::default(); n],
+            scratch: vec![[[0.; 512]; 2]; n / 2],
             style: Style::new(style),
             levels,
             same_recording,
@@ -301,7 +321,10 @@ impl Player {
 
     pub(super) fn start(
         &mut self,
-        voices: &mut [Voice],
+        v: &mut Voice,
+        i: usize,
+        strike_id: u64,
+        secondary: bool,
         s: &Sample,
         sr: f64,
         mode: u8,
@@ -317,11 +340,6 @@ impl Player {
         unison: u8,
     ) {
         let Some(z) = &s.zone else { return };
-        let (i, v) = voices
-            .iter_mut()
-            .enumerate()
-            .min_by(|(_, a), (_, b)| a.level.total_cmp(&b.level))
-            .unwrap();
         // Fine tune alters the recording's reference word. Applying it
         // to the quantized key frequency causes a velocity-independent beat.
         let detune = ratio * (self.fine as f64 / 1200.).exp2();
@@ -338,6 +356,8 @@ impl Player {
             gain
         };
         *v = Voice {
+            strike_id,
+            secondary,
             id,
             key,
             vel,
@@ -371,6 +391,15 @@ impl Player {
 }
 
 impl Engine {
+    // Below this threshold a whole strip is a better use of a worker.
+    pub(super) fn sample_split(&self, frames: usize) -> Option<usize> {
+        if self.sample_player.is_none() || !(48..=512).contains(&frames) {
+            return None;
+        }
+        let active = self.voices.iter().filter(|v| v.level > 0.).count();
+        (active >= 24 && frames * active >= 3072).then_some(active / 2)
+    }
+
     pub(super) fn render_samples(
         &mut self,
         l: &mut [f32],
@@ -378,15 +407,27 @@ impl Engine {
         vibrato: Option<&vibrato::Block>,
         filter: Option<artist::filter::Sweep>,
         modulation: Option<(&[f32], &[f32])>,
+        helper: Option<&mut artist::VoiceWorker>,
     ) {
         l.fill(0.);
         r.fill(0.);
         let player = self.sample_player.as_mut().unwrap();
         let sr = self.sr as f32;
-        for (v, state) in self.voices.iter_mut().zip(&mut player.states) {
-            if v.level <= 0. {
-                continue;
+        // Filter and controller modulation can run without any pitch change.
+        // Keep the quantized sample increment for the whole span in that case.
+        let pitch_mod = modulation
+            .map(|(p, _)| &p[..l.len()])
+            .filter(|p| p.iter().any(|&x| x != 0.));
+        let fixed_pitch = vibrato.is_none() && pitch_mod.is_none();
+        // Layer pitch is shared across all notes and unison copies. Keep
+        // the two multiplications in their original order before quantizing.
+        let mut ratios = [1.; 512];
+        if let Some(pitch) = pitch_mod {
+            for (ratio, &semitones) in ratios.iter_mut().zip(pitch) {
+                *ratio = (semitones as f64 / 12.).exp2();
             }
+        }
+        let render = |v: &mut Voice, state: &mut State, l: &mut [f32], r: &mut [f32]| {
             let s = &self.samples[v.id];
             let z = s.zone.as_ref().unwrap();
             if state.tuning.0 != player.fine {
@@ -394,7 +435,7 @@ impl Engine {
                 let detune = state.tuning.1 * (player.fine as f64 / 1200.).exp2();
                 state.reader.zone = zone_word(z, detune);
             }
-            let sweep = filter.map(|p| p.note(v.key, artist::velocity::envelope(v.vel)));
+            let mut sweep = filter.map(|p| p.note(v.key, artist::velocity::envelope(v.vel)));
             let velocity = self
                 .synth_adr
                 .map_or(1., |(_, setting)| artist::velocity::amp(setting, v.vel));
@@ -411,88 +452,157 @@ impl Engine {
                 adr = state.attack.map(|a| a.2);
             }
             let base = pitch(v.key) * self.pitch_ratio;
+            let fixed_step = fixed_pitch.then(|| step(base, state.reader.zone));
             let gated = v.held || v.pedal;
             let skip = usize::from(v.wait).min(l.len());
             v.wait -= skip as u16;
-            for i in skip..l.len() {
-                if v.level < 0.00001 || state.reader.tail > 128 || state.reader.gain < 1e-12 {
-                    v.level = 0.;
-                    break;
-                }
-                if let Some(params) = &adr {
-                    v.ramp = v.envelope.tick(params, gated);
-                    if v.envelope.finished() {
+            // Read the voice in host-time order, stopping at its real envelope
+            // or recording boundary. Only the convolution can run out of order.
+            for start in (skip..l.len()).step_by(artist::SAMPLE_WIDTH) {
+                let mut amps = [0.; artist::SAMPLE_WIDTH];
+                let mut count = 0;
+                for i in start..(start + artist::SAMPLE_WIDTH).min(l.len()) {
+                    if v.level < 0.00001 || state.reader.tail > 128 || state.reader.gain < 1e-12 {
                         v.level = 0.;
                         break;
                     }
-                }
-                let bend = vibrato.map_or(1., |b| b.ratio(i, &mut v.vib_frames) as f64);
-                let pitch =
-                    base * bend * modulation.map_or(1., |(p, _)| (p[i] as f64 / 12.).exp2());
-                let inc = step(pitch, state.reader.zone);
-                let pair = state.converter.render(sr, true, || {
-                    if let Some(second) = state.next.take() {
-                        return second;
-                    }
-                    if state.delay > 0 {
-                        state.delay -= 1;
-                        state.next = Some([0.; 2]);
-                        return [0.; 2];
-                    }
-                    let reader = &mut state.reader;
-                    let x = if let Some(motion) = &mut state.motion {
-                        if reader.phase & 1 == 0 {
-                            if !self.one_shot
-                                && s.end > 0
-                                && reader.phase % 8 == 4
-                                && reader.offset + reader.position as usize + 72 >= s.start
-                            {
-                                motion.enabled = true;
-                            }
-                            motion.advance();
+                    if let Some(params) = &adr {
+                        v.ramp = v.envelope.tick(params, gated);
+                        if v.envelope.finished() {
+                            v.level = 0.;
+                            break;
                         }
-                        let speed = if motion.pitch == 0. {
-                            inc
-                        } else {
-                            step(pitch * (1. + motion.pitch as f64), reader.zone)
-                        };
-                        motion.process(reader.frame(s, z, self.one_shot, speed))
+                    }
+                    let (pitch, inc) = if let Some(inc) = fixed_step {
+                        (base, inc)
                     } else {
-                        reader.frame(s, z, self.one_shot, inc)
+                        let bend = vibrato.map_or(1., |b| b.ratio(i, &mut v.vib_frames) as f64);
+                        let pitch = base * bend * ratios[i];
+                        (pitch, step(pitch, state.reader.zone))
                     };
-                    let [l, r] = state.filter.process(x);
-                    let [a, b] = state.up[0].process(l, player.bright, 0);
-                    let [c, d] = state.up[1].process(r, player.bright, 1);
-                    state.next = Some([b, d]);
-                    [a, c]
-                });
+                    state.converter.push(sr, count, || {
+                        if let Some(second) = state.next.take() {
+                            return second;
+                        }
+                        if state.delay > 0 {
+                            state.delay -= 1;
+                            state.next = Some([0.; 2]);
+                            return [0.; 2];
+                        }
+                        let reader = &mut state.reader;
+                        let x = if let Some(motion) = &mut state.motion {
+                            if reader.phase & 1 == 0 {
+                                if !self.one_shot
+                                    && s.end > 0
+                                    && reader.phase % 8 == 4
+                                    && reader.offset + reader.position as usize + 72 >= s.start
+                                {
+                                    motion.enabled = true;
+                                }
+                                motion.advance();
+                            }
+                            let speed = if motion.pitch == 0. {
+                                inc
+                            } else {
+                                step(pitch * (1. + motion.pitch as f64), reader.zone)
+                            };
+                            motion.process(reader.frame(s, z, self.one_shot, speed))
+                        } else {
+                            reader.frame(s, z, self.one_shot, inc)
+                        };
+                        let [first, second] =
+                            state.up.process(state.filter.process(x), player.bright);
+                        state.next = Some(second);
+                        first
+                    });
+                    amps[count] = velocity * v.level * v.ramp;
+                    count += 1;
+                    v.level *= v.fade;
+                    v.pos += inc * SY / self.sr;
+                    if !self.one_shot && s.end > 0 && v.pos >= s.end as f64 {
+                        v.wrapped = true;
+                        v.pos = s.start as f64 + (v.pos - s.end as f64) % (s.end - s.start) as f64;
+                    }
+                }
+                if count == 0 {
+                    break;
+                }
+                let mut pairs = state.converter.finish(sr, count);
                 let scale = v.gain / artist::filter::VOICE_SCALE;
-                let mut frame = [pair[0] * v.pan[0] * scale, pair[1] * v.pan[1] * scale];
-                let amp = velocity * v.level * v.ramp;
-                if let Some(p) = &sweep {
-                    v.filter.process(
-                        p,
-                        gated,
-                        modulation.map_or(0., |(_, cut)| cut[i]),
-                        amp,
-                        &mut frame,
-                    );
+                for pair in &mut pairs[..count] {
+                    *pair = [pair[0] * v.pan[0] * scale, pair[1] * v.pan[1] * scale];
+                }
+                if let Some(p) = &mut sweep {
+                    let cutoff = modulation
+                        .map_or(&[0.; artist::SAMPLE_WIDTH][..], |(_, cut)| &cut[start..]);
+                    v.filter
+                        .process_samples(p, gated, cutoff, &amps, &mut pairs[..count]);
                 } else {
-                    frame[0] *= amp;
-                    frame[1] *= amp;
+                    for j in 0..count {
+                        pairs[j][0] *= amps[j];
+                        pairs[j][1] *= amps[j];
+                    }
                 }
-                if v.lane != 2 {
-                    l[i] += frame[0];
+                for j in 0..count {
+                    let i = start + j;
+                    let frame = pairs[j];
+                    if v.lane != 2 {
+                        l[i] += frame[0];
+                    }
+                    if v.lane != 1 {
+                        r[i] += frame[1];
+                    }
                 }
-                if v.lane != 1 {
-                    r[i] += frame[1];
+                if count < artist::SAMPLE_WIDTH {
+                    break;
                 }
-                v.level *= v.fade;
-                v.pos += inc * SY / self.sr;
-                if !self.one_shot && s.end > 0 && v.pos >= s.end as f64 {
-                    v.wrapped = true;
-                    v.pos = s.start as f64 + (v.pos - s.end as f64) % (s.end - s.start) as f64;
+            }
+        };
+        let direct = |voices: &mut [Voice], states: &mut [State], l: &mut [f32], r: &mut [f32]| {
+            for (v, state) in voices.iter_mut().zip(states) {
+                if v.level > 0. {
+                    render(v, state, l, r);
                 }
+            }
+        };
+        let n = l.len();
+        let split = helper.and_then(|worker| {
+            let tail = worker.tail;
+            let index = self
+                .voices
+                .iter()
+                .enumerate()
+                .rev()
+                .filter(|(_, v)| v.level > 0.)
+                .nth(tail - 1)?
+                .0;
+            Some((worker, index, tail))
+        });
+        let Some((worker, index, tail)) = split else {
+            direct(&mut self.voices, &mut player.states, l, r);
+            return;
+        };
+        let (first, last) = self.voices.split_at_mut(index);
+        let (a, b) = player.states.split_at_mut(index);
+        let scratch = &mut player.scratch[..tail];
+        worker.join(
+            || {
+                let active = last
+                    .iter_mut()
+                    .zip(b.iter_mut())
+                    .filter(|(v, _)| v.level > 0.);
+                for ((v, state), [x, y]) in active.zip(scratch.iter_mut()) {
+                    x[..n].fill(0.);
+                    y[..n].fill(0.);
+                    render(v, state, &mut x[..n], &mut y[..n]);
+                }
+            },
+            || direct(first, a, l, r),
+        );
+        for [x, y] in scratch {
+            for i in 0..n {
+                l[i] += x[i];
+                r[i] += y[i];
             }
         }
     }
@@ -671,18 +781,22 @@ struct Response {
     l: f64,
     low: bool,
     r: f64,
-    state: [[f64; 4]; 2],
+    state: [[f64; 2]; 4],
 }
 
 impl Response {
     fn process(&mut self, pair: [f32; 2]) -> [f64; 2] {
+        let [a, b, lp, bp] = &mut self.state;
         std::array::from_fn(|i| {
-            let [a, b, lp, bp] = &mut self.state[i];
-            *a += self.c * (pair[i] as f64 - *a);
-            *b += self.d * (*a - *b);
-            *bp += self.k * (*b - *lp + self.l * *bp);
-            let y = if self.low { *lp } else { *b + self.r * *bp };
-            *lp += self.k * *bp;
+            a[i] += self.c * (pair[i] as f64 - a[i]);
+            b[i] += self.d * (a[i] - b[i]);
+            bp[i] += self.k * (b[i] - lp[i] + self.l * bp[i]);
+            let y = if self.low {
+                lp[i]
+            } else {
+                b[i] + self.r * bp[i]
+            };
+            lp[i] += self.k * bp[i];
             y
         })
     }
@@ -789,20 +903,18 @@ mod tests {
 
     #[test]
     fn bright_preserves_warm_state_and_stereo_difference() {
-        let mut filters = [Doubler::default(), Doubler::default()];
+        let mut filter = Doubler::default();
         let mut last = [[0.; 2]; 2];
         for n in 0..12000 {
-            for ch in 0..2 {
-                last[ch] = filters[ch].process(1., n >= 11000, ch);
-                // Allow the downstream two-phase stage to settle after
-                // switching. A cold Bright stage would still be ringing.
-                if n >= 11100 {
-                    assert!(last[ch].iter().all(|v| (0.175..0.183).contains(v)));
-                }
+            last = filter.process([1.; 2], n >= 11000);
+            // Allow the downstream two-phase stage to settle after
+            // switching. A cold Bright stage would still be ringing.
+            if n >= 11100 {
+                assert!(last.iter().flatten().all(|v| (0.175..0.183).contains(v)));
             }
         }
-        for phase in 0..2 {
-            let db = 20. * (last[0][phase] / last[1][phase]).log10();
+        for [l, r] in last {
+            let db = 20. * (l / r).log10();
             assert!((db - 0.2).abs() < 1e-4);
         }
     }
@@ -887,6 +999,118 @@ mod tests {
             head.frame(&s, z, false, 1.);
         }
         assert_eq!(head.gain * 524288., f32::from_bits(1090176946));
+    }
+
+    #[test]
+    fn split_keeps_mix_order_across_gaps_and_short_blocks() {
+        let mut serial = Engine::empty(2);
+        serial.samples.push(tone());
+        serial.keys.fill((69, 1.));
+        serial.map[69 * 3].push(0);
+        serial.sample_player = Some(Box::new(Player::new(
+            &[0; 92],
+            [1; 128],
+            true,
+            serial.voices.len(),
+        )));
+        for key in 21..=108 {
+            serial.event(key, 100);
+        }
+        for (i, v) in serial.voices.iter_mut().enumerate() {
+            if i % 7 == 0 {
+                v.level = 0.;
+            }
+            v.wait = (i % 13) as u16;
+            v.lane = (i % 3) as u8;
+        }
+        let mut split = serial.clone();
+        let mut splits = 0;
+        for n in [256, 13, 512, 57, 1, 129, 17] {
+            let mut helper = split.sample_split(n).map(artist::VoiceWorker::tail_first);
+            splits += usize::from(helper.is_some());
+            let [mut a, mut b, mut x, mut y] = [[0.; 512]; 4];
+            serial.render(&mut a[..n], &mut b[..n]);
+            split.render_samples(&mut x[..n], &mut y[..n], None, None, None, helper.as_mut());
+            assert_eq!(a.map(f32::to_bits), x.map(f32::to_bits));
+            assert_eq!(b.map(f32::to_bits), y.map(f32::to_bits));
+            if n == 256 {
+                assert!(a.iter().any(|&v| v != 0.));
+                for e in [&mut serial, &mut split] {
+                    for v in e.voices.iter_mut().skip(1).step_by(5) {
+                        v.level = 0.;
+                    }
+                }
+            }
+        }
+        assert_eq!(splits, 4);
+    }
+
+    #[test]
+    fn repeated_chords_take_equal_level_tails_before_new_attacks() {
+        let mut e = Engine::empty(2);
+        e.samples.push(tone());
+        e.keys.fill((69, 1.));
+        e.map[69 * 3].push(0);
+        e.synth_adr = Some((artist::Adr::amp(0, 127, 127, e.sr as f32), 0));
+        e.sample_player = Some(Box::new(Player::new(
+            &[0; 92],
+            [1; 128],
+            true,
+            e.voices.len(),
+        )));
+        for _ in 0..3 {
+            for key in 21..=108 {
+                e.event(key, 100);
+            }
+            for key in 21..=108 {
+                assert_eq!(
+                    e.voices.iter().filter(|v| v.key == key && v.held).count(),
+                    1
+                );
+                e.event(key.into(), 0);
+            }
+        }
+        // Without enough slots even for primaries, rotate the oldest
+        // held notes, including when new strikes are much softer.
+        for key in 0..128 {
+            e.event(key, if key < 96 { 127 } else { 1 });
+        }
+        assert!(e.voices.iter().all(|v| v.held && v.key >= 32));
+    }
+
+    #[test]
+    fn unison_yields_to_keys_and_key_up_never_steals_a_held_note() {
+        let mut e = Engine::empty(2);
+        e.samples.push(tone());
+        e.keys.fill((69, 1.));
+        e.map[69 * 3].push(0);
+        e.piano.active = true;
+        e.piano.unison = 1;
+        for key in 21..=108 {
+            e.event(key, 100);
+        }
+        for key in 21..=108 {
+            let mut readers = e.voices.iter().filter(|v| v.key == key && v.held);
+            let first = readers.next().unwrap();
+            if let Some(other) = readers.next() {
+                assert_ne!(first.secondary, other.secondary);
+                assert_eq!(first.strike_id, other.strike_id);
+            } else {
+                assert!(!first.secondary);
+                assert_eq!(first.pan[0], first.pan[1]);
+            }
+        }
+        assert!(e.voice_slot(false, true).is_none());
+        e.event(128, 127);
+        e.event(21, 0);
+        assert!(e.voice_slot(false, true).is_none());
+        for key in 0..8 {
+            e.event(key, 1);
+        }
+        assert!(e.voices.iter().all(|v| !v.secondary));
+        assert!(e.voices.iter().any(|v| v.key == 21 && v.pedal));
+        e.event(8, 1);
+        assert!(e.voices.iter().all(|v| v.key != 21 && v.held));
     }
 
     #[test]

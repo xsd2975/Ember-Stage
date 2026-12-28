@@ -7,6 +7,7 @@
 #include <condition_variable>
 #include <mutex>
 using namespace juce;
+#include "program_render.h"
 extern "C" {
 struct Artist;
 struct ArtistCache;
@@ -48,7 +49,7 @@ uint32 em_clock_info(const Artist *);
 uint32 em_synth_motion(const Artist *, uint32);
 uint32 em_vibrato_motion(const Artist *, uint32);
 void em_program_config(Artist *, const ProgramPanel *, double, const float *, float);
-void em_mix_outputs(Artist *, float *const *, size_t, float, float, const uint8 *, uint8);
+void em_mix_outputs(Artist *, float *const *, size_t, float, float, const uint8 *, uint8, const RenderDispatch *);
 void em_layer_peaks(Artist *, float *);
 }
 static const char *names[] = {"Volume", "Touch", "Release", "Timbre", "Space", "Key Up"};
@@ -205,6 +206,7 @@ class Piano final : public AudioProcessor {
     std::thread loader;
     ArtistCache *cache = em_cache();
     Artist *artist = nullptr;
+    RenderPool renderPool;
     ProgramPanel panel{}, restorePanel{};
     String programPath, programRequest, programStatus;
     bool queuedProgram = false, restoreProgram = false;
@@ -734,6 +736,7 @@ public:
     }
     void prepareToPlay(double sr, int) override {
         const ScopedLock audio(getCallbackLock());
+        renderPool.prepare();
         outgoing.ensureSize(32768);
         localEvents.ensureSize(4096);
         rate = sr;
@@ -863,7 +866,7 @@ public:
                 float *channels[] = {buffer.getWritePointer(0, at), buffer.getWritePointer(1, at),
                                     quad ? buffer.getWritePointer(2, at) : scratch[0],
                                     quad ? buffer.getWritePointer(3, at) : scratch[1]};
-                em_mix_outputs(artist, channels, count, p[0], p[4], lastOutputs.data(), quad);
+                em_mix_outputs(artist, channels, count, p[0], p[4], lastOutputs.data(), quad, renderPool.get());
                 externArp(outgoing, at);
                 mixTails(channels, count, p[0], quad);
                 at += count;

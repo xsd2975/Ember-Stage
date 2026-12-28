@@ -273,6 +273,7 @@ impl Voice {
 
     // A dormant damper recording follows the key's entire phase and natural
     // decay, including loop wraps. Only read audio if its weight is nonzero.
+    #[inline]
     pub(super) fn piano_frame(
         &mut self,
         samples: &[Sample],
@@ -300,15 +301,22 @@ impl Voice {
                 *wrapped = true;
                 *pos = s.start as f64 + (*pos - s.end as f64) % (s.end - s.start) as f64;
             }
-            let j = pos.floor() as isize;
-            if j >= (s.data.len() / channels) as isize {
+            // Only the pre-roll can be negative. Truncation is floor for
+            // all subsequent frames, including the first pass through a loop.
+            let j = if *pos < 0. { pos.floor() } else { *pos } as isize;
+            let frames = if channels == 2 {
+                s.data.len() / 2
+            } else {
+                s.data.len() / channels
+            };
+            if j >= frames as isize {
                 *level = 0.;
                 return [0.; 2];
             }
             let y = if weight > 0. {
                 let g = *level * weight;
                 kernel
-                    .read(s, channels, j, (*pos - j as f64) as f32, *wrapped)
+                    .read(s, channels, frames, j, (*pos - j as f64) as f32, *wrapped)
                     .map(|x| x * g)
             } else {
                 [0.; 2]
@@ -402,14 +410,13 @@ impl Engine {
         delay: u16,
     ) {
         let up = part == Part::KeyUp;
+        let secondary = matches!(part, Part::UnisonPartner(_));
+        let Some(index_voice) = self.voice_slot(secondary, up) else {
+            return;
+        };
+        let slot = &mut self.voices[index_voice];
         let s = &self.samples[hit.id];
         let index = (1 + decay_key as i32 - key as i32).clamp(0, npno::DECAYS as i32 - 1) as usize;
-        let (index_voice, slot) = self
-            .voices
-            .iter_mut()
-            .enumerate()
-            .min_by(|(_, a), (_, b)| a.strength().total_cmp(&b.strength()))
-            .unwrap();
         if let Some(recent) = self.piano.recent.get_mut(index_voice) {
             *recent = Default::default();
         }
@@ -447,6 +454,8 @@ impl Engine {
             }
         });
         *slot = Voice {
+            strike_id: self.strike_id,
+            secondary,
             part,
             pan,
             channel,

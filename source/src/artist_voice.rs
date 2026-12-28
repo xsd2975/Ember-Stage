@@ -15,7 +15,7 @@ mod shape;
 #[path = "artist_source.rs"]
 mod source;
 use fm::Fm;
-pub(crate) use source::Converter;
+pub(crate) use source::{Converter, Stereo as SampleConverter, WIDTH as SAMPLE_WIDTH};
 use std::f32::consts::TAU;
 
 // A poly synth layer can use all 48 channels when the others are idle.
@@ -188,6 +188,17 @@ pub(super) fn poly_lane(
         .unwrap()
         .start(slot, age, k, vel, ch, gain, lane);
 }
+// A normalized phase and a sub-cycle increment need at most one wrap.
+#[inline]
+fn advance(x: f32) -> f32 {
+    if x >= 1. {
+        x - 1.
+    } else {
+        x
+    }
+}
+
+#[inline]
 fn saw(t: f32, d: f32) -> f32 {
     let mut y = 2. * t - 1.;
     if t < d {
@@ -260,17 +271,25 @@ fn super_spacing(ctrl: f32) -> f32 {
     2.0231 * (t + 2. * t.powi(4))
 }
 
-fn super_saw(phases: &mut [f32; 16], d: f32, ctrl: f32, pan: &[(f32, f32); 16]) -> (f32, f32) {
+fn super_steps(d: f32, ctrl: f32) -> [f32; 16] {
     let spacing = super_spacing(ctrl);
+    std::array::from_fn(|i| {
+        let index = i as f32 - 7.5;
+        d * (1.000527 + spacing * 0.001 * index * (1. + 0.00287 * index))
+    })
+}
+
+fn super_saw(phases: &mut [f32; 16], steps: &[f32; 16], pan: &[(f32, f32); 16]) -> (f32, f32) {
     let mut sum = 0.;
     let mut side = 0.;
-    for (i, phase) in phases.iter_mut().enumerate() {
-        let index = i as f32 - 7.5;
-        let step = d * (1.000527 + spacing * 0.001 * index * (1. + 0.00287 * index));
-        let voice = -saw(*phase, step);
+    for i in 0..16 {
+        let voice = -saw(phases[i], steps[i]);
         sum += voice * pan[i].0;
         side += voice * pan[i].1;
-        *phase = (*phase + step).fract();
+    }
+    // Vectorize the phase updates independently of the ordered stereo sum.
+    for i in 0..16 {
+        phases[i] = advance(phases[i] + steps[i]);
     }
     (sum * 0.0859, side * 0.0859)
 }
@@ -574,12 +593,21 @@ impl Osc {
         self.stolen.mix(l, r, sr);
         let w = self.wave;
         let pure = !self.mono && self.kind == 0 && self.cat == 0 && w < 6;
+        // Glide and pitch LFO are shared by every note in this layer.
+        // Keep the multiplication order with per-note vibrato unchanged.
+        let mut ratios = [1.; 512];
+        let ratios = &mut ratios[..l.len()];
+        for (ratio, &semitones) in ratios.iter_mut().zip(&modulation.pitch) {
+            if semitones != 0. {
+                *ratio = (semitones / 12.).exp2();
+            }
+        }
         for (slot, n) in self.notes.iter_mut().enumerate() {
             if n.amp <= 0. {
                 continue;
             }
             let lane_target = n.lane_target();
-            let sweep = sweep.map(|p| p.note(n.key, n.velocity));
+            let mut sweep = sweep.map(|p| p.note(n.key, n.velocity));
             let velocity_scale = if v.osc_env_velocity_enabled {
                 n.velocity
             } else {
@@ -593,14 +621,16 @@ impl Osc {
                 0.
             };
             let hz = 440. * 2f32.powf((n.key as f32 - 69. + pitch + detune) / 12.);
+            let mut saw_steps = [0.; 16];
+            let mut last_saw = (0., 0.);
             for i in 0..l.len() {
                 let mut actual_hz = hz * vibrato.map_or(1., |b| b.ratio(i, &mut n.vib_frames));
-                actual_hz *= (modulation.pitch[i] / 12.).exp2();
+                actual_hz *= ratios[i];
                 let mut ctrl = (base_ctrl + modulation.ctrl[i]).clamp(0., 1.);
                 // Keep time even at zero amount so a later morph cannot retrigger attack.
                 {
                     let osc_level = n.osc.tick(&osc_adr, n.held || n.pedal);
-                    if pitch_env {
+                    if pitch_env && pitch_octaves != 0. {
                         // Hold anchors the END of the attack at the played pitch.
                         let level = if hold_pitch {
                             osc_level - 1.
@@ -608,7 +638,7 @@ impl Osc {
                             osc_level
                         };
                         actual_hz *= (pitch_octaves * level).exp2();
-                    } else {
+                    } else if !pitch_env && env_depth != 0. {
                         ctrl = (ctrl + osc_modulation(env_depth, osc_level)).clamp(0., 1.);
                     }
                 }
@@ -663,8 +693,14 @@ impl Osc {
                             0.344 * mid
                         }
                         6 if w == 0 => {
+                            // d is strictly positive. Refresh on the first
+                            // frame and every change in pitch or detune.
+                            if last_saw != (d, ctrl) {
+                                saw_steps = super_steps(d, ctrl);
+                                last_saw = (d, ctrl);
+                            }
                             let (mid, side) =
-                                super_saw(&mut n.bank_phase, d, ctrl, &self.super_pan);
+                                super_saw(&mut n.bank_phase, &saw_steps, &self.super_pan);
                             stereo = Some(side);
                             mid
                         }
@@ -729,7 +765,7 @@ impl Osc {
                         }
                     },
                 };
-                n.phase = (x + d).fract();
+                n.phase = advance(x + d);
                 let env = n.env.tick(&amp_adr, n.held || n.pedal);
                 if n.env.finished() {
                     n.amp = 0.;
@@ -757,7 +793,7 @@ impl Osc {
                 }
                 frame[0] *= amp;
                 frame[1] *= amp;
-                if let Some(params) = &sweep {
+                if let Some(params) = &mut sweep {
                     n.filter.process(
                         params,
                         n.held || n.pedal,
@@ -1020,7 +1056,7 @@ mod tests {
         for knob in 0..=127 {
             let ctrl = knob as f32 / 127.;
             for step in [0.0002, 0.005, 0.1, 0.45] {
-                let (mid, side) = super_saw(&mut phases, step, ctrl, &super_pan(0));
+                let (mid, side) = super_saw(&mut phases, &super_steps(step, ctrl), &super_pan(0));
                 assert!(mid.is_finite() && side == 0.);
                 assert!(phases.iter().all(|p| (0.0..1.).contains(p)));
             }

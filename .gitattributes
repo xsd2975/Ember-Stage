@@ -2,3 +2,5 @@
 *.cmd text eol=crlf
 *.png binary
 *.jpg binary
+*.mid binary
+source/Tests/Stress/*.emberpreset text eol=crlf

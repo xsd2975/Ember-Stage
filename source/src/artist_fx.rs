@@ -370,11 +370,16 @@ impl Bus {
             }
             if let Some(p) = &amp {
                 if let (Some(c), Some(params)) = (clock, fast.as_ref()) {
-                    let mut early = x;
-                    self.amp_front.preamp(params, &mut early);
-                    self.stream.process(c, &mut x, early, |sample| {
-                        self.cabinet.preamp(p, sample);
-                    });
+                    if self.stream.pristine() && x == [0.; 2] {
+                        self.amp_front.silent_preamp(params);
+                        self.stream.silent_clock(c, || self.cabinet.silent_preamp(p));
+                    } else {
+                        let mut early = x;
+                        self.amp_front.preamp(params, &mut early);
+                        self.stream.process(c, &mut x, early, |sample| {
+                            self.cabinet.preamp(p, sample);
+                        });
+                    }
                 } else if let Some(h) = kernel {
                     if let Some(mid) = self.cabinet.preamp(p, &mut x) {
                         self.convolution.push(kind, mid);

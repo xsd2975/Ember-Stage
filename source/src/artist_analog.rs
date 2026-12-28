@@ -1,7 +1,7 @@
 //! Analog voice kernels in cycles. Numerical references: nd-matrix-1's
 //! synth-stage-models, synth-p-writer, synth-pure-waves and synth-shape-saw
 //! measurements. Host-rate anti-aliasing and voice allocation are approximate.
-use super::{saw, shape::edge_fade, wave::Tuning, SUPER_START};
+use super::{advance, saw, shape::edge_fade, wave::Tuning, SUPER_START};
 use std::f32::consts::{FRAC_1_SQRT_2, PI, TAU};
 
 // Flat, dry C4 at velocity 100 in the isolated Saw and FM-I probes.
@@ -186,7 +186,7 @@ fn sub(wave: u8, phase: f32, a: f32, ctrl: f32) -> f32 {
 
 #[inline]
 fn pitched(cat: u8, wave: u8, phase: &mut [f32], d: f32, a: f32, ctrl: f32) -> f32 {
-    let x = (phase[0] + if cat == 1 { 0. } else { a * 0.5 }).fract();
+    let x = advance(phase[0] + if cat == 1 { 0. } else { a * 0.5 });
     let mut increment = d;
     let y = match cat {
         0 => match wave {
@@ -213,7 +213,7 @@ fn pitched(cat: u8, wave: u8, phase: &mut [f32], d: f32, a: f32, ctrl: f32) -> f
             -1.5 * (TAU * x).cos() * edge_fade(a) * (0.25 + edge_fade(a * ratio) * (bell - 0.25))
         }
     };
-    phase[0] = (phase[0] + increment).fract();
+    phase[0] = advance(phase[0] + increment);
     y
 }
 
@@ -369,7 +369,9 @@ pub(super) fn render(
     let hz = hz * 1.000527;
     let d = (hz / sr).clamp(1e-6, 0.45);
     let a = (hz / sr.min(super::wave::SY)).clamp(1e-6, 0.45);
-    let out = if cat == 5 {
+    let out = if cat == 0 && wave < 6 && level == 0 {
+        [pitched(0, wave, phases, d, a, ctrl), 0.]
+    } else if cat == 5 {
         multi(wave, level, phases, tuning, d, a, ctrl)
     } else if (cat == 0 && wave == 6) || (cat == 7 && wave < 2) {
         let color = if cat == 0 { 0 } else { wave + 1 };

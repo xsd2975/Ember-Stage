@@ -11,6 +11,7 @@ pub(crate) const VOICE_SCALE: f32 = 0.25 / (0.344 * 0.18 * (0.35 + 100. / 195.))
 #[derive(Clone, Copy, Default)]
 pub(crate) struct Filter {
     env: voice::Envelope,
+    stereo: bool,
     state: [[f32; 8]; 2],
     history: [[f32; 3]; 2],
     dc: [f32; 2],
@@ -33,7 +34,8 @@ pub(crate) struct Sweep {
     resonance: f32,
     curve: voice::Adr,
     sr: f32,
-    steady: Option<Circuit>,
+    last: Option<(f32, Circuit)>,
+    ladder: Option<(f32, Ladder, Ladder)>,
     makeup: Option<f32>,
 }
 impl Sweep {
@@ -84,7 +86,8 @@ impl Sweep {
                 sr,
             ),
             sr,
-            steady: None,
+            last: None,
+            ladder: None,
             makeup: None,
         })
     }
@@ -93,8 +96,7 @@ impl Sweep {
         if self.velocity {
             self.depth *= velocity;
         }
-        self.steady =
-            (self.depth == 0.).then(|| Circuit::new(self.mode, self.base, self.resonance, self.sr));
+        self.last = None;
         self.makeup = (self.mode == 2).then(|| ladder_makeup(self.resonance));
         self
     }
@@ -103,17 +105,31 @@ impl Sweep {
 // The independent saturation curves are fitted in a Chebyshev basis after
 // removing the DC intercept. Evaluating y/x keeps silence exactly silent.
 fn series(x: f32, c: &[f32]) -> f32 {
-    let (mut h, mut l) = (0., 0.);
+    series_group([x], c)[0]
+}
+
+#[inline]
+fn series_group<const N: usize>(x: [f32; N], c: &[f32]) -> [f32; N] {
+    let (mut h, mut l) = ([0.; N], [0.; N]);
     for &a in c[1..].iter().rev() {
-        (h, l) = (2. * x * h - l + a, h);
+        for i in 0..N {
+            (h[i], l[i]) = (2. * x[i] * h[i] - l[i] + a, h[i]);
+        }
     }
-    c[0] + x * h - l
+    std::array::from_fn(|i| c[0] + x[i] * h[i] - l[i])
 }
 
 fn drive(value: f32, ladder: bool, index: usize) -> f32 {
     if !ladder && index == 0 {
         return value;
     }
+    drive_group([value], ladder, index)[0]
+}
+
+// Evaluate the same Clenshaw recurrence for independent samples in
+// parallel. The nonlinear stage has no feedback into the ladder.
+#[inline]
+fn drive_group<const N: usize>(values: [f32; N], ladder: bool, index: usize) -> [f32; N] {
     const NORMAL: &[f32] = &[
         0.97263765,
         -0.49446907,
@@ -163,8 +179,9 @@ fn drive(value: f32, ladder: bool, index: usize) -> f32 {
     } else {
         ([0., 0.85, 1.8, 3.], [0., 1., 0.6, 0.4], NORMAL)
     };
-    let x = (value * VOICE_SCALE * pre[index]).clamp(-1., 1.);
-    x * series(x, shape) * (post[index] / VOICE_SCALE)
+    let x = values.map(|v| (v * VOICE_SCALE * pre[index]).clamp(-1., 1.));
+    let curve = series_group(x, shape);
+    std::array::from_fn(|i| x[i] * curve[i] * (post[index] / VOICE_SCALE))
 }
 
 fn ladder_makeup(q: f32) -> f32 {
@@ -293,10 +310,20 @@ impl Ladder {
             dc: 0.,
         }
     }
-    fn new(base: f32, q: f32, sr: f32) -> Self {
+    fn new(base: f32, q: f32, sr: f32, cache: &mut Option<(f32, Ladder, Ladder)>) -> Self {
         let idx = ((0.3608301 + 0.0079301 * base) * 128.).clamp(0., 128.);
-        let a = Self::at(idx.floor(), sr);
-        let b = Self::at(idx.ceil(), sr);
+        // The sample rate is immutable within a sweep. Cache the two
+        // endpoints, never the interpolated coefficients of a moving cutoff.
+        let lo = idx.floor();
+        let (a, b) = match *cache {
+            Some((key, a, b)) if key == lo => (a, b),
+            _ => {
+                let a = Self::at(lo, sr);
+                let b = Self::at((lo + 1.).min(128.), sr);
+                *cache = Some((lo, a, b));
+                (a, b)
+            }
+        };
         let u = idx.fract();
         Self {
             step: interp(u, a.step, b.step),
@@ -330,10 +357,11 @@ enum Circuit {
     Split(Section, Section, f32),
 }
 impl Circuit {
-    fn new(mode: u8, base: f32, q: f32, host: f32) -> Self {
+    fn new(p: &mut Sweep, base: f32) -> Self {
+        let (mode, q, host) = (p.mode, p.resonance, p.sr);
         let sr = if host < 65000. { 2. * host } else { host };
         if mode == 2 {
-            return Self::Ladder(Ladder::new(base, q, sr));
+            return Self::Ladder(Ladder::new(base, q, sr, &mut p.ladder));
         }
         let angle = |k: f32| ((PI * 13.75 / CLOCK) * (k / 12.).exp2()).min(1.99f32.atan());
         let phi = angle(base + 52.);
@@ -392,24 +420,42 @@ impl Circuit {
         }
         Self::Pair(local, mode, gain)
     }
-    fn run(self, state: &mut [f32; 8], x: f32) -> f32 {
+    #[inline]
+    fn run(self, state: &mut [f32; 8], history: &mut [f32; 3], twice: bool, x: f32) -> f32 {
+        // Select the circuit once for both oversampling taps.
+        #[inline(always)]
+        fn taps(
+            history: &mut [f32; 3],
+            twice: bool,
+            x: f32,
+            mut tick: impl FnMut(f32) -> f32,
+        ) -> f32 {
+            if twice {
+                let [a, b, d] = *history;
+                tick((5. * x + 15. * a - 5. * b + d) * (1. / 16.));
+                *history = [x, a, b];
+            }
+            tick(x)
+        }
         match self {
             Self::High(section, _, gain, _) | Self::Pair(section, 5, gain) => {
-                let a = section.high(&mut state[0..2], gain * x);
-                section.high(&mut state[2..4], a)
+                taps(history, twice, x, |x| {
+                    let a = section.high(&mut state[0..2], gain * x);
+                    section.high(&mut state[2..4], a)
+                })
             }
-            Self::Pair(section, mode, gain) => {
+            Self::Pair(section, mode, gain) => taps(history, twice, x, |x| {
                 let first = section.run(&mut state[0..3], x * gain, mode);
                 if mode == 0 {
                     first
                 } else {
                     section.run(&mut state[3..6], first, mode)
                 }
-            }
-            Self::Ladder(l) => l.run(state, x),
-            Self::Split(lo, hi, gain) => {
+            }),
+            Self::Ladder(l) => taps(history, twice, x, |x| l.run(state, x)),
+            Self::Split(lo, hi, gain) => taps(history, twice, x, |x| {
                 lo.run(&mut state[0..3], x, 0) + hi.high(&mut state[3..5], x * gain)
-            }
+            }),
         }
     }
 }
@@ -420,7 +466,7 @@ impl Filter {
     }
     pub(crate) fn process(
         &mut self,
-        p: &Sweep,
+        p: &mut Sweep,
         held: bool,
         lfo: f32,
         amp_gain: f32,
@@ -428,9 +474,46 @@ impl Filter {
     ) {
         self.tick(p, held, lfo, amp_gain, frame, false)
     }
+    pub(crate) fn process_samples(
+        &mut self,
+        p: &mut Sweep,
+        held: bool,
+        cutoff: &[f32],
+        amps: &[f32],
+        frames: &mut [[f32; 2]],
+    ) {
+        if frames.len() != 8 || (p.drive == 0 && p.mode != 2) {
+            for (i, frame) in frames.iter_mut().enumerate() {
+                self.process(p, held, cutoff[i], amps[i], frame);
+            }
+            return;
+        }
+        // Cutoff and oversampled feedback stay in time order. Both DC
+        // lanes must start together if stereo begins within this group.
+        if !self.stereo {
+            self.dc[1] = self.dc[0];
+        }
+        for (i, frame) in frames.iter_mut().enumerate() {
+            self.tick(p, held, cutoff[i], amps[i], frame, true);
+        }
+        let x: [f32; 16] = std::array::from_fn(|i| frames[i / 2][i % 2]);
+        let wet = drive_group(x, p.mode == 2, p.drive);
+        let makeup = if p.mode == 2 {
+            p.makeup.unwrap_or_else(|| ladder_makeup(p.resonance))
+        } else {
+            1.
+        };
+        for (pair, frame) in wet.chunks_exact(2).zip(frames) {
+            for c in 0..2 {
+                let value = pair[c] * makeup;
+                self.dc[c] += (2. * PI * 6. / p.sr) * (value - self.dc[c]);
+                frame[c] = value - self.dc[c];
+            }
+        }
+    }
     fn tick(
         &mut self,
-        p: &Sweep,
+        p: &mut Sweep,
         held: bool,
         lfo: f32,
         amp_gain: f32,
@@ -439,25 +522,37 @@ impl Filter {
     ) {
         let env = self.env.tick(&p.curve, held);
         let twice = p.sr < 65000.;
+        // Each note gets a fresh sweep per render span. The control clock
+        // is slower than audio, so even moving cutoffs repeat for several
+        // frames. Only reuse coefficients for exactly the same cutoff.
         let base = p.base + env * p.depth + lfo * 127.;
-        let circuit = if lfo == 0. { p.steady } else { None }
-            .unwrap_or_else(|| Circuit::new(p.mode, base, p.resonance, p.sr));
+        let circuit = match p.last {
+            Some((previous, c)) if previous == base => c,
+            _ => {
+                let c = Circuit::new(p, base);
+                p.last = Some((base, c));
+                c
+            }
+        };
         let makeup = if p.mode == 2 {
             p.makeup.unwrap_or_else(|| ladder_makeup(p.resonance))
         } else {
             1.
         };
-        for (c, out) in frame.iter_mut().enumerate() {
+        // Both lanes start in the same state. Defer the right lane only
+        // until the first distinct input, even across a live patch edit.
+        // Once split, matching inputs do not imply matching filter tails.
+        if !self.stereo && frame[0].to_bits() != frame[1].to_bits() {
+            self.state[1] = self.state[0];
+            self.history[1] = self.history[0];
+            self.dc[1] = self.dc[0];
+            self.stereo = true;
+        }
+        let channels = if self.stereo { 2 } else { 1 };
+        for (c, out) in frame[..channels].iter_mut().enumerate() {
             let x = *out * VOICE_SCALE;
             let state = &mut self.state[c];
-            if twice {
-                // A causal midpoint, retaining the integer output tap.
-                let [a, b, d] = self.history[c];
-                let mid = (5. * x + 15. * a - 5. * b + d) * (1. / 16.);
-                circuit.run(state, mid);
-                self.history[c] = [x, a, b];
-            }
-            let mut wet = circuit.run(state, x);
+            let mut wet = circuit.run(state, &mut self.history[c], twice, x);
             if let Circuit::High(_, direct, gain, mix) = circuit {
                 let b = direct.high(&mut state[4..6], x * gain);
                 let top = direct.high(&mut state[6..8], b);
@@ -472,12 +567,33 @@ impl Filter {
             self.dc[c] += (2. * PI * 6. / p.sr) * (wet - self.dc[c]);
             *out = wet - self.dc[c];
         }
+        if !self.stereo {
+            frame[1] = frame[0];
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn moving_ladder_matches_direct_endpoint_evaluation() {
+        for sr in [88200., 96000., 192000.] {
+            let mut cache = None;
+            for i in -2000..4000 {
+                let base = i as f32 / 32.;
+                let actual = Ladder::new(base, 0.83, sr, &mut cache);
+                let idx = ((0.3608301 + 0.0079301 * base) * 128.).clamp(0., 128.);
+                let a = Ladder::at(idx.floor(), sr);
+                let b = Ladder::at(idx.ceil(), sr);
+                let u = idx.fract();
+                assert_eq!(actual.step, interp(u, a.step, b.step));
+                assert_eq!(actual.lag, interp(u, a.lag, b.lag));
+                assert_eq!(actual.feedback, 0.83 * interp(u, a.feedback, b.feedback));
+            }
+        }
+    }
+
     #[test]
     fn settled_reference_at_1800_hz() {
         // Independent, low-level impulse measurements, cutoff 82, resonance 64.
@@ -496,12 +612,12 @@ mod tests {
                 let mut p = params(mode as u8, sr);
                 p.base = cutoff_word(82.);
                 p.resonance = 64. / 127.;
-                let p = p.note(60, 1.);
+                let mut p = p.note(60, 1.);
                 let mut state = Filter::default();
                 let mut h = [0f64; 2];
                 for i in 0..(sr * 0.37) as usize {
                     let mut frame = [if i == 0 { 1. / (32. * VOICE_SCALE) } else { 0. }, 0.];
-                    state.tick(&p, true, 0., 1., &mut frame, true);
+                    state.tick(&mut p, true, 0., 1., &mut frame, true);
                     assert_eq!(frame[1], 0.);
                     let y = (frame[0] * 32. * VOICE_SCALE) as f64;
                     let (s, c) = (-std::f64::consts::TAU * 1800. * i as f64 / sr as f64).sin_cos();
@@ -552,7 +668,7 @@ mod tests {
                     let mut x = [if j == 0 { 0.2 } else { 0. }, 0.];
                     let t = j as f32 / sr;
                     let held = t < 0.8;
-                    f.process(&p, held, 0., if held { 1. } else { 0. }, &mut x);
+                    f.process(&mut p, held, 0., if held { 1. } else { 0. }, &mut x);
                     assert!(x[0].abs() < 0.5 && x[1] == 0.);
                     if t >= 0.6 && held {
                         peak = peak.max(x[0].abs());
@@ -583,19 +699,60 @@ mod tests {
             resonance: 0.,
             curve: voice::Adr::filter(6, 127, 0, sr),
             sr,
-            steady: None,
+            last: None,
+            ladder: None,
             makeup: None,
         }
     }
+    #[test]
+    fn grouped_drive_matches_scalar_through_stereo_transition() {
+        for sr in [44100., 96000.] {
+            for mode in 0..6 {
+                for drive in 0..4 {
+                    let mut p = params(mode, sr);
+                    p.drive = drive;
+                    p.resonance = 0.62;
+                    p.depth = 18.;
+                    let mut q = p;
+                    let (mut a, mut b) = (Filter::default(), Filter::default());
+                    let mut start = 0;
+                    for n in [8, 3, 8, 8, 7, 8, 1] {
+                        let held = start < 24;
+                        let mut frames = [[0.; 2]; 8];
+                        let mut cutoff = [0.; 8];
+                        let mut amps = [0.; 8];
+                        for i in 0..n {
+                            let t = (start + i) as f32;
+                            let x = (t * 0.51).sin() * 0.13;
+                            frames[i] = [x, if t < 15. { x } else { -x * 0.4 }];
+                            cutoff[i] = t * 0.005;
+                            amps[i] = 1. - t * 0.018;
+                        }
+                        let mut expected = frames;
+                        for i in 0..n {
+                            a.process(&mut p, held, cutoff[i], amps[i], &mut expected[i]);
+                        }
+                        b.process_samples(&mut q, held, &cutoff, &amps, &mut frames[..n]);
+                        assert_eq!(
+                            frames.map(|f| f.map(f32::to_bits)),
+                            expected.map(|f| f.map(f32::to_bits))
+                        );
+                        start += n;
+                    }
+                }
+            }
+        }
+    }
+
     #[test]
     fn cutoff_slopes() {
         let mut response = [0.; 6];
         for (i, r) in response.iter_mut().enumerate() {
             let mut filter = Filter::default();
-            let params = params(i as u8, 48000.);
+            let mut params = params(i as u8, 48000.);
             for j in 0..4800 {
                 let mut x = [(PI * 2. * 3000. * j as f32 / 48000.).sin() * 0.001; 2];
-                filter.process(&params, true, 0., 1., &mut x);
+                filter.process(&mut params, true, 0., 1., &mut x);
                 if j >= 2400 {
                     *r += x[0] * x[0];
                 }
@@ -603,6 +760,34 @@ mod tests {
         }
         assert!(response[5] > response[0] * 20. && response[0] > response[1] * 40.);
         assert!(response[4] > response[1] && response[3] > response[1]);
+    }
+
+    #[test]
+    fn shared_filter_matches_uncached_stereo_across_a_pan_change() {
+        for sr in [44100., 96000.] {
+            for mode in 0..6 {
+                let mut p = params(mode, sr);
+                p.drive = 2;
+                p.depth = 36.;
+                let mut shared = Filter::default();
+                let mut separate = Filter {
+                    stereo: true,
+                    ..Filter::default()
+                };
+                for i in 0..300 {
+                    let x = (i as f32 * 0.1).sin() * 0.03;
+                    let mut a = [x, if i == 143 { -x } else { x }];
+                    let mut b = a;
+                    let lfo = (i / 17) as f32 * 0.01;
+                    let mut uncached = p;
+                    uncached.last = None;
+                    uncached.ladder = None;
+                    shared.process(&mut p, i < 210, lfo, 1., &mut a);
+                    separate.process(&mut uncached, i < 210, lfo, 1., &mut b);
+                    assert_eq!(a.map(f32::to_bits), b.map(f32::to_bits));
+                }
+            }
+        }
     }
     #[test]
     fn sweep_extremes_and_release() {
@@ -617,7 +802,7 @@ mod tests {
                 assert_eq!(p.note(72, 1.).base, 32.);
                 for i in 0..12000 {
                     let mut x = [(i as f32 * 0.13).sin(), 0.];
-                    f.process(&p, i < 6000, (i as f32 * 0.004).sin(), 1., &mut x);
+                    f.process(&mut p, i < 6000, (i as f32 * 0.004).sin(), 1., &mut x);
                     assert!(x[0].abs() < 3. && x[1] == 0.);
                 }
                 assert!(f.env.level() < 0.00001)
@@ -638,7 +823,7 @@ mod tests {
             p.base = cutoff_word(cut.parse().unwrap());
             p.resonance = res.parse::<f32>().unwrap() / 127.;
             p.drive = drive_index.parse().unwrap();
-            let p = p.note(60, 1.);
+            let mut p = p.note(60, 1.);
             let input = fs::read(path.join(source)).unwrap();
             let mut output = Vec::with_capacity(input.len());
             let mut filter = Filter::default();
@@ -647,7 +832,7 @@ mod tests {
                     f32::from_le_bytes(frame[4 * i..4 * i + 4].try_into().unwrap()) / VOICE_SCALE
                 });
                 match tap {
-                    "core" => filter.tick(&p, true, 0., 1., &mut x, true),
+                    "core" => filter.tick(&mut p, true, 0., 1., &mut x, true),
                     "drive" => {
                         x = x.map(|v| {
                             drive(v, p.mode == 2, p.drive)
@@ -658,7 +843,7 @@ mod tests {
                                 }
                         })
                     }
-                    "chain" => filter.process(&p, true, 0., 1., &mut x),
+                    "chain" => filter.process(&mut p, true, 0., 1., &mut x),
                     _ => panic!("{line}"),
                 }
                 for v in x {

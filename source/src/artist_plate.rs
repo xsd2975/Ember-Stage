@@ -205,6 +205,22 @@ impl Plate {
         self.phase = [0; 2];
     }
 
+    pub(super) fn clock(&mut self, p: &Params, advance: usize) {
+        if self.tick == 0 {
+            // Half the converter delay occurs at the input, half at
+            // the output. The tank runs ahead by the output half only.
+            let lead = p.step.wrapping_mul((advance / 4) as u32);
+            self.phase[0] = lead.wrapping_sub(p.step);
+            self.phase[1] = lead.wrapping_add(if p.chorale { 1 << 31 } else { 0 });
+        }
+        if self.tick & 1 == 0 {
+            for phase in &mut self.phase {
+                *phase = phase.wrapping_add(p.step);
+            }
+        }
+        self.tick = self.tick.wrapping_add(1);
+    }
+
     pub fn tick(&mut self, p: &Params, frame: Frame, advance: usize) -> Frame {
         for ch in 0..2 {
             self.input[ch] += p.bandwidth * (frame[ch] - self.input[ch]);
@@ -224,13 +240,7 @@ impl Plate {
             }
             line.put(store);
         }
-        if self.tick == 0 {
-            // Half the converter delay occurs at the input, half at
-            // the output. The tank runs ahead by the output half only.
-            let lead = p.step.wrapping_mul((advance / 4) as u32);
-            self.phase[0] = lead.wrapping_sub(p.step);
-            self.phase[1] = lead.wrapping_add(if p.chorale { 1 << 31 } else { 0 });
-        }
+        self.clock(p, advance);
         let mut moving = SILENCE;
         let mut main = SILENCE;
         let mut scatter = SILENCE;
@@ -238,9 +248,6 @@ impl Plate {
         for ch in 0..2 {
             let other = 1 - ch;
             let u = x[ch] + p.decay * p.decay * self.back.get(p.cross[ch])[other];
-            if self.tick & 1 == 0 {
-                self.phase[ch] = self.phase[ch].wrapping_add(p.step);
-            }
             let motion = p.depth * (self.phase[ch] as i32 as f32).abs() / 2147483648.;
             let d = p.wobble[ch] + motion as usize;
             let a = self.moving.get(d)[ch];
@@ -267,7 +274,6 @@ impl Plate {
         self.main.put(main);
         self.scatter.put(scatter);
         self.back.put(self.damped.map(stored));
-        self.tick = self.tick.wrapping_add(1);
         wet
     }
 }

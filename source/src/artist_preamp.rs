@@ -135,21 +135,25 @@ impl State {
         let _ = self.tick_pair(p, frame);
     }
 
-    /// On the 2x path expose the processed half-step immediately preceding
-    /// the current output to the cabinet's decimation filter.
-    pub fn tick_pair(&mut self, p: &Params, frame: &mut [f32; 2]) -> Option<[f32; 2]> {
+    pub(super) fn advance(&mut self, p: &Params) -> drive::Gains {
         if self.kind != p.kind {
             self.channels = Default::default();
             self.kind = p.kind;
         }
         let d = self.drive.get_or_insert(p.drive);
-        let g = if (*d - p.drive).abs() < 0.00001 {
+        if (*d - p.drive).abs() < 0.00001 {
             *d = p.drive;
             p.gain
         } else {
             *d += p.slew * (p.drive - *d);
             gain(p.kind, *d)
-        };
+        }
+    }
+
+    /// On the 2x path expose the processed half-step immediately preceding
+    /// the current output to the cabinet's decimation filter.
+    pub fn tick_pair(&mut self, p: &Params, frame: &mut [f32; 2]) -> Option<[f32; 2]> {
+        let g = self.advance(p);
         let mut half_step = [0.; 2];
         for ((x, ch), midpoint) in frame.iter_mut().zip(&mut self.channels).zip(&mut half_step) {
             if p.double {

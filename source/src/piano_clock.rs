@@ -62,25 +62,27 @@ impl Kernels {
         &self,
         s: &Sample,
         channels: usize,
+        total: usize,
         index: isize,
         phase: f32,
         wrapped: bool,
     ) -> [f32; 2] {
         let h = &self.recording[((phase * 256.) as usize).min(255)];
-        let total = s.data.len() / channels;
         let mut a = 0i64;
         let mut b = 0i64;
         let end = if s.end == 0 { total } else { s.end };
         let first = if wrapped { s.start } else { 0 };
         if index >= (first + 2) as isize && index + 3 < end as isize {
             let j = index as usize;
-            let slice = &s.data[(j - 2) * channels..(j + 4) * channels];
             if channels == 2 {
-                for (w, pair) in h.iter().zip(slice.chunks_exact(2)) {
-                    a += *w as i64 * pair[0] as i64;
-                    b += *w as i64 * pair[1] as i64;
+                // One bounds check for all six interleaved stereo taps.
+                let slice = &s.data[(j - 2) * 2..][..12];
+                for k in 0..6 {
+                    a += h[k] as i64 * slice[2 * k] as i64;
+                    b += h[k] as i64 * slice[2 * k + 1] as i64;
                 }
             } else {
+                let slice = &s.data[(j - 2) * channels..(j + 4) * channels];
                 for (&w, &v) in h.iter().zip(slice) {
                     a += w as i64 * v as i64;
                 }
