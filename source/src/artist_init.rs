@@ -10,14 +10,14 @@ fn init_demo(synth: bool) -> Result<Box<Engine>, String> {
     let template = if synth {
         PAD.get_or_init(|| {
             Engine::load_synth(include_bytes!(
-                "../../drawbar/crates/drawbar-format/tests/fixtures/demo/drawbar-pad.nsmp4"
+                "../../../drawbar/crates/drawbar-format/tests/fixtures/demo/drawbar-pad.nsmp4"
             ))
             .map(Box::new)
         })
     } else {
         PIANO.get_or_init(|| {
             Engine::load(include_bytes!(
-                "../../drawbar/crates/drawbar-format/tests/fixtures/demo/drawbar-tine.npno"
+                "../../../drawbar/crates/drawbar-format/tests/fixtures/demo/drawbar-tine.npno"
             ))
             .map(Box::new)
         })

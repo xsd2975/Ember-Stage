@@ -1,14 +1,14 @@
 # Ember Stage
 
-A performance keyboard for **Windows x64**. Play two organ layers, two piano layers and three synth layers as a VST3 instrument or standalone application. The DSP engine is written in Rust. JUCE provides the C++ interface and plugin integration.
+A performance keyboard for **Windows x64**. Play two organ layers, two piano layers and three synth layers as a VST3 instrument or standalone application.
+
+![Stage 88 showing the full keyboard and overlapping organ, piano and synth zones](docs/stage-88.png)
 
 This is an independent project inspired by the Nord Stage 4. It is not affiliated with, endorsed by or licensed by Clavia DMI AB. Hardware comparison is still in progress. No Nord samples, programs, update packages or extracted wavetables are included.
 
-![Ember Stage Studio view showing piano controls and spring reverb](Studio-preview.png)
-
 ## Playing
 
-- **Stage 88** shows the instrument and keyboard zones. **Panel** gives a closer view. **Studio** groups the selected layer, its sound source and its effects on one screen.
+- **Stage 88** shows the instrument and keyboard zones. [**Panel**](docs/panel.png) gives a closer view of the controls. [**Studio**](docs/studio.png) groups the selected layer, its sound source and its effects on one screen.
 - Combine layers, switch between two scenes, split the keyboard into four zones and assign MIDI controllers or Morph ranges.
 - Start with the synthetic Drawbar Tine and Pad instruments. The build needs no Nord hardware or library. Optional content affects the sound, particularly sample playback and wavetable selection.
 - The Windows installer lets you select VST3, standalone and optional sounds in one window. [Ember Library](packaging/GettingStarted.txt) also works after setup.
@@ -16,6 +16,8 @@ This is an independent project inspired by the Nord Stage 4. It is not affiliate
 The [catalog](packaging/Catalog.tsv) contains metadata and links to the publisher's servers. Links may change. Use only files you have permission to use with this software. Check the applicable terms before downloading, importing or sharing anything. The project license does not cover third-party sound content.
 
 ## Build on Windows
+
+The [source directory](source/) contains the [Rust DSP engine](source/src/), the [C++ plugin and JUCE interface](source/plugin.cpp), and the [panel rendering scripts](source/FullStage/).
 
 Install Git, Visual Studio 2022 with Desktop development with C++ and a Windows SDK, CMake 3.24 or later, current stable Rust for x64 MSVC (1.88 or later) and PowerShell 7 x64. The packaging scripts also use Windows Installer and the .NET Framework 4.x compiler. Pre-rendered panel assets are included. Blender is optional.
 
@@ -27,16 +29,16 @@ git clone https://github.com/jmoo/drawbar.git
 git -C drawbar checkout --detach 10d39baa2172dcf837c75d23e6a93c157ca9ac39
 git clone --depth 1 --branch 9.0.2 https://github.com/juce-framework/JUCE.git JUCE
 Set-Location Ember-Stage
-.\dev.cmd cargo test --locked --release
+.\source\dev.cmd cargo test --locked --release
 .\packaging\build.ps1
 ```
 
 The last command builds and verifies the Windows installer under `dist\`. It does not install the plugin. To build development binaries instead, run:
 
 ```powershell
-.\dev.cmd cargo build --locked --release
-.\host.cmd Ember_VST3 Ember_Standalone Smoke
-.\collect.ps1
+.\source\dev.cmd cargo build --locked --release
+.\source\host.cmd Ember_VST3 Ember_Standalone Smoke
+.\source\collect.ps1
 ```
 
 Run `Release\Ember Stage.exe` or load the VST3 from `Release\`. Set `JUCE_ROOT` if JUCE lives elsewhere. The drawbar location is fixed by the Rust workspace paths. Some ignored tests and the full Smoke run require separately supplied fixtures or offline measurement data.

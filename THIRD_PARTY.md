@@ -6,7 +6,7 @@ The [AGPLv3](LICENSE) applies to the original Ember Stage code and original artw
 
 - [JUCE 9.0.2](https://github.com/juce-framework/JUCE/tree/9.0.2) provides the plugin host interface, standalone application and UI framework. This project uses the [AGPLv3 option](https://github.com/juce-framework/JUCE/blob/9.0.2/LICENSE.md). See JUCE's own notices for its dependencies.
 - [drawbar](https://github.com/jmoo/drawbar/tree/10d39baa2172dcf837c75d23e6a93c157ca9ac39) by John Moore provides the format parser and the synthetic Tine and Pad test instruments included at compile time. See the [BSD 3-Clause license](licenses/drawbar.txt).
-- [Cargo.lock](Cargo.lock) pins the Rust dependencies. Their licenses remain in effect. Use `cargo metadata --locked --format-version 1` to inspect package and license metadata.
+- [Cargo.lock](source/Cargo.lock) pins the Rust dependencies. Their licenses remain in effect. Use `cargo metadata --manifest-path source/Cargo.toml --locked --format-version 1` to inspect package and license metadata.
 - The optional rendering scripts use Blender and locally installed fonts. No font files are distributed. VST is a trademark of Steinberg Media Technologies GmbH.
 
 ## Research

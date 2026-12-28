@@ -442,7 +442,7 @@ mod tests {
             (&buf[..], 52, 1437126, -1402608905),
             (
                 &include_bytes!(
-                    "../../drawbar/crates/drawbar-format/tests/fixtures/demo/drawbar-pad.nsmp4"
+                    "../../../drawbar/crates/drawbar-format/tests/fixtures/demo/drawbar-pad.nsmp4"
                 )[..],
                 1,
                 8888,

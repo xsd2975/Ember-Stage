@@ -17,9 +17,9 @@ try {
     }
     $env:CARGO_ENCODED_RUSTFLAGS=$flags -join [char]31
     if (!$ReuseBuild) {
-        .\dev.cmd cargo build --locked --release
+        .\source\dev.cmd cargo build --locked --release
         if ($LASTEXITCODE) {throw "Rust release build failed"}
-        .\host.cmd Ember_VST3 Ember_Standalone Smoke
+        .\source\host.cmd Ember_VST3 Ember_Standalone Smoke
         if ($LASTEXITCODE) {throw "JUCE release build failed"}
     }
     $bin=Join-Path $Work 'host\build\Ember_artefacts\Release'
@@ -28,7 +28,7 @@ try {
     Copy-Item -LiteralPath "$bin\Standalone\Ember Stage.exe" -Destination $payload -Force
     Copy-Item -LiteralPath "$bin\VST3\Ember Stage.vst3\Contents\x86_64-win\Ember Stage.vst3" -Destination $payload -Force
     Copy-Item -LiteralPath '..\drawbar\LICENSE' -Destination "$payload\drawbar-LICENSE.txt" -Force
-    $juce=.\host.cmd --juce-dir
+    $juce=.\source\host.cmd --juce-dir
     if ($LASTEXITCODE) {throw "Cannot find JUCE"}
     Copy-Item -LiteralPath "$juce\LICENSE.md" -Destination "$payload\JUCE-LICENSE.md" -Force
     Copy-Item -LiteralPath "$repo\LICENSE" -Destination "$payload\LICENSE" -Force

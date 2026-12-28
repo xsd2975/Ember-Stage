@@ -249,7 +249,7 @@ impl Cache {
 #[test]
 fn cache_shares_pcm_not_voices_and_releases_last_template() {
     let path =
-        fs::canonicalize("../drawbar/crates/drawbar-format/tests/fixtures/demo/drawbar-tine.npno")
+        fs::canonicalize("../../drawbar/crates/drawbar-format/tests/fixtures/demo/drawbar-tine.npno")
             .unwrap();
     let cache = Cache::default();
     let second = Cache::default();
@@ -296,7 +296,7 @@ fn cache_shares_pcm_not_voices_and_releases_last_template() {
 #[test]
 fn cache_rejects_a_replaced_bank_and_allows_retry() {
     let bytes =
-        include_bytes!("../../drawbar/crates/drawbar-format/tests/fixtures/demo/drawbar-tine.npno");
+        include_bytes!("../../../drawbar/crates/drawbar-format/tests/fixtures/demo/drawbar-tine.npno");
     let path = std::env::temp_dir().join(format!("Ember-cache-test-{}.npno", std::process::id()));
     let cache = Cache::default();
     fs::File::create_new(&path).unwrap();

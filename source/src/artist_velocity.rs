@@ -163,7 +163,7 @@ mod tests {
     #[test]
     #[ignore = "requires the local nd-matrix-1 reference measurements"]
     fn reference_sweeps() {
-        let root = std::path::Path::new("../nd-matrix-1/docs/research/data");
+        let root = std::path::Path::new("../../nd-matrix-1/docs/research/data");
         let keys = std::fs::read_to_string(root.join("keydown-synth-velocity.csv")).unwrap();
         let strips = std::fs::read_to_string(root.join("synth-velocity-law.csv")).unwrap();
         let hex = |s: &str| u32::from_str_radix(s.trim_start_matches("0x"), 16).unwrap();

@@ -1,6 +1,9 @@
 /target/
 /build/
 /build.local.cmd
+/source/target/
+/source/build/
+/source/build.local.cmd
 /Release/
 /dist/
 *.ns4pbundle
@@ -11,10 +14,10 @@
 /Manual/*.html
 /Manual/*.txt
 /Manual/*.pdf
-/FullStage/control_passes/
-/FullStage/reference/
-/FullStage/*.png
-/FullStage/*.html
+/source/FullStage/control_passes/
+/source/FullStage/reference/
+/source/FullStage/*.png
+/source/FullStage/*.html
 *.blend*
 *.log
 *.exe
@@ -24,11 +27,11 @@
 *.npno
 *.nsmp*
 __pycache__/
-/clean.png
-/draft.png
-/organ.png
-/piano.png
-/top-small.png
+/source/clean.png
+/source/draft.png
+/source/organ.png
+/source/piano.png
+/source/top-small.png
 
 *.zip
 *.msi

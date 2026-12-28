@@ -5,7 +5,7 @@ if(DEFINED ENV{EMBER_PACKAGE_DIR})
  # The packaging build also compiles Rust with +crt-static.
  set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 endif()
-set(JUCE_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../JUCE" CACHE PATH "JUCE source")
+set(JUCE_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../../JUCE" CACHE PATH "JUCE source")
 if(NOT EXISTS "${JUCE_ROOT}/CMakeLists.txt")
  message(FATAL_ERROR "JUCE source missing. Set JUCE_ROOT in build.local.cmd or pass -DJUCE_ROOT=... to CMake.")
 endif()

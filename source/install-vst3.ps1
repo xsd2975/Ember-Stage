@@ -3,7 +3,7 @@
 param([string]$Directory = "$env:CommonProgramFiles\VST3")
 $ErrorActionPreference = 'Stop'
 $name = 'Ember Stage.vst3'
-$source = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot "Release\$name")).Path
+$source = (Resolve-Path -LiteralPath (Join-Path (Split-Path $PSScriptRoot) "Release\$name")).Path
 $target = [IO.Path]::GetFullPath((Join-Path $Directory $name))
 if ([IO.Directory]::Exists($target)) { throw "A VST3 bundle already exists at $target" }
 $hash = (Get-FileHash -LiteralPath $source).Hash

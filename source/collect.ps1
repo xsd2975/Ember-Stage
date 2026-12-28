@@ -1,13 +1,13 @@
 $ErrorActionPreference="Stop"
-Push-Location $PSScriptRoot
+Push-Location (Split-Path $PSScriptRoot)
 try {
-    $stage = .\host.cmd --build-dir
+    $stage = .\source\host.cmd --build-dir
     if ($LASTEXITCODE -ne 0 -or !$stage) { throw 'Cannot determine build directory' }
     $build = Join-Path $stage 'build'
     $art="$build/Ember_artefacts/Release"
     New-Item -ItemType Directory -Force -Path Release|Out-Null
     $exe = 'Release/Ember Stage.exe'
-    if (Get-Process -Name 'Ember Stage' -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq "$PSScriptRoot\Release\Ember Stage.exe" }) {
+    if (Get-Process -Name 'Ember Stage' -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq "$PWD\Release\Ember Stage.exe" }) {
         $exe = 'Release/Ember Stage 4-7.exe'
         Write-Warning "The old standalone is running. Publishing to $exe"
     }

@@ -173,7 +173,7 @@ fn unpack<const CH: usize>(s: &npno::Stroke, block: usize, oom: &AtomicBool) -> 
 #[test]
 fn piano_budget_rejects_before_decode_and_can_retry() {
     let bytes =
-        include_bytes!("../../drawbar/crates/drawbar-format/tests/fixtures/demo/drawbar-tine.npno");
+        include_bytes!("../../../drawbar/crates/drawbar-format/tests/fixtures/demo/drawbar-tine.npno");
     let mut requested = 0;
     assert!(Engine::load_checked(bytes, &AtomicBool::default(), |size| {
         requested = size;
@@ -1095,7 +1095,7 @@ mod tests {
     #[test]
     fn continuous_damping_and_sostenuto() {
         let mut e = Engine::load(include_bytes!(
-            "../../drawbar/crates/drawbar-format/tests/fixtures/demo/drawbar-tine.npno"
+            "../../../drawbar/crates/drawbar-format/tests/fixtures/demo/drawbar-tine.npno"
         ))
         .unwrap();
         e.mechanics = Some(Box::default());
@@ -1128,7 +1128,7 @@ mod tests {
     #[test]
     fn pedal_capture() {
         let mut e = Engine::load(include_bytes!(
-            "../../drawbar/crates/drawbar-format/tests/fixtures/demo/drawbar-tine.npno"
+            "../../../drawbar/crates/drawbar-format/tests/fixtures/demo/drawbar-tine.npno"
         ))
         .unwrap();
         e.event(60, 100);
@@ -1193,7 +1193,7 @@ mod tests {
         ] {
             let mut b = if file.is_empty() {
                 include_bytes!(
-                    "../../drawbar/crates/drawbar-format/tests/fixtures/demo/drawbar-tine.npno"
+                    "../../../drawbar/crates/drawbar-format/tests/fixtures/demo/drawbar-tine.npno"
                 )
                 .to_vec()
             } else {
