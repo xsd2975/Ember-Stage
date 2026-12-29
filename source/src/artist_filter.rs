@@ -297,6 +297,9 @@ impl Ladder {
     // At resonance w the four sections and the unit delay have to turn
     // through pi. A one-pole section with tan(w/2) prewarp plus a fractional
     // input delay of 1/(4 cos²(w/4)) has phase (w-pi)/4 exactly.
+    // The cache test requires exact coefficients. Keep both calls on the
+    // same exp2/tan implementation instead of folding only the reference.
+    #[cfg_attr(test, inline(never))]
     fn at(index: f32, sr: f32) -> Self {
         let key = index + (index - 5.).min(0.);
         let f = 18.72891 * (key / 12.).exp2();
@@ -579,6 +582,7 @@ mod tests {
     #[test]
     fn moving_ladder_matches_direct_endpoint_evaluation() {
         for sr in [88200., 96000., 192000.] {
+            let sr = std::hint::black_box(sr);
             let mut cache = None;
             for i in -2000..4000 {
                 let base = i as f32 / 32.;
