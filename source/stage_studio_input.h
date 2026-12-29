@@ -30,6 +30,49 @@ void studioHover(Point<float> a) {
                        ? MouseCursor::PointingHandCursor
                        : MouseCursor::NormalCursor);
 }
+void studioAdjust(SK kind, int id, int delta) {
+    if (kind == SK::step) {
+        const int lane = id / 16, bit = synCell(lane + 2, id % 16);
+        int count = lane == 0 ? 4 : lane == 1 ? 2 : 3;
+        synWrite(synPerf() + bit, 2, (synP(bit, 2) + count + delta) % count);
+        return;
+    }
+    switch (id) {
+    case stTempo:
+        taps = 0;
+        setProgramTempo(programTempo() + delta);
+        break;
+    case stTranspose:
+        editWrite(62, 1, 1);
+        editWrite(63, 4, jlimit(-6, 6, transposeAmount() + delta) & 15);
+        break;
+    case stBend:
+        setBendRange(synPerf(), jlimit(0, 8, synP(59, 4) + delta));
+        break;
+    case stPan: {
+        int bit = 2759 + 31 * synLayer;
+        setSynthPan(bit, jlimit(-60, 60, synSigned(editRead(bit, 7), 7) + delta * 6));
+        break;
+    }
+    case stLength:
+        synWrite(synPerf() + 198, 4, jlimit(2, 16, synLength() + delta) - 2);
+        synStep = jmin(synStep, synLength() - 1);
+        break;
+    case stPattern: {
+        int n = synPattern();
+        synPattern(true, n < 0 ? (delta > 0 ? 0 : 4) : (n + 5 + delta) % 5);
+        break;
+    }
+    case stPickup: {
+        int bit = layerBits[focused] + 18;
+        writeField(bit, 2, (editRead(bit, 2) + 4 + delta) % 4);
+        break;
+    }
+    case stAngle:
+        editWrite(508, 3, (editRead(508, 3) + 8 + delta) % 8);
+        break;
+    }
+}
 void studioAction(int id) {
     const int base = layerBits[focused];
     auto flip = [&](int bit) { editWrite(bit, 1, !editRead(bit, 1)); };
@@ -117,6 +160,82 @@ void studioAction(int id) {
     case bypassSplit:
         flip(40);
         break;
+    case stSection:
+        sectionEdit = !sectionEdit;
+        publishFocus();
+        break;
+    case stCopyLayer:
+        captureLayerTransfer(focused);
+        break;
+    case stPasteLayer:
+        pasteLayerTransfer(focused);
+        break;
+    case stInitLayer:
+        lockedSource = -1;
+        initFocusedLayer();
+        publishFocus();
+        break;
+    case stInitSound:
+        synInit();
+        break;
+    case stSectionLoad:
+    case stSectionStore:
+    case stLayerStore:
+        openLayerLibrary(layerSection(focused), id == stLayerStore, id != stSectionLoad);
+        break;
+    case stClockTap: {
+        const ScopedValueSetter<ProgramDial> restore(programDial, programDial);
+        tapProgramClock();
+        break;
+    }
+    case stKbs:
+        nextKbs();
+        break;
+    case stTransposeOn:
+        flip(62);
+        break;
+    case stScenePedal:
+    case stPedalTap: {
+        const ScopedValueSetter<ProgramDial> restore(programDial, programDial);
+        const ScopedValueSetter<bool> shift(shifted, true);
+        programAction(id == stScenePedal ? 145 : 135, 0);
+        break;
+    }
+    case stAllFxOff:
+    case stSyncBars: {
+        const ScopedValueSetter<bool> shift(shifted, true);
+        if (id == stAllFxOff)
+            fxAction(200, 0);
+        else
+            organPreset();
+        break;
+    }
+    case stPolyPerc:
+        setPolyPercussion(!polyPercussion(orgLayer));
+        break;
+    case stExclude:
+    case stKbSync:
+    case stPatternOn: {
+        const ScopedValueSetter<bool> shift(shifted, true);
+        synthAction(id == stExclude ? 166 : id == stKbSync ? 167 : 193, 0);
+        break;
+    }
+    case stFilterGroup:
+    case stLfoGroup:
+    case stArpGroup:
+        synLink(id == stFilterGroup ? 176 : id == stLfoGroup ? 173 : 195);
+        break;
+    case stCopyProgram:
+        captureProgram(copiedProgram);
+        flashTop.clear();
+        break;
+    case stPasteProgram:
+        if (flashTop == "REPLACE PROGRAM" && Time::getMillisecondCounterHiRes() < flashUntil) {
+            flashTop.clear();
+            recallProgram(copiedProgram);
+        } else
+            flash("REPLACE PROGRAM", "Click again to paste");
+        break;
     }
 }
 void studioDown(Point<float> a, const MouseEvent &e) {
@@ -175,6 +294,18 @@ void studioDown(Point<float> a, const MouseEvent &e) {
         return;
     }
     switch (h.kind) {
+    case SK::page:
+        if (stSplitOpen)
+            toggleStudioSplit();
+        showStudioPage(id == studioPage() && a.y < 254 ? stEffects : StudioPage(id));
+        if (stPage == stArpEdit)
+            studioSynth = 2;
+        break;
+    case SK::less:
+    case SK::more:
+    case SK::step:
+        studioAdjust(h.kind, id, (h.kind == SK::less || e.mods.isShiftDown()) ? -1 : 1);
+        break;
     case SK::voice:
     case SK::vibrato:
         studioPick(studioDestination(h), id, true);
@@ -193,17 +324,27 @@ void studioDown(Point<float> a, const MouseEvent &e) {
         if (!p.artistPanel().kinds[id])
             p.solo = -1;
         focusLayer(id);
+        stPage = studioPage();
         break;
     case SK::solo:
         mixerSolo(id);
         break;
-    case SK::assign:
+    case SK::assign: {
         if (assignMorph == id) {
             lockedSource = assignMorph = -1;
             flashTop.clear();
-        } else
-            lockMorph(id);
+            stClosedMorph = id;
+            stMorphExitTime = e.eventTime;
+            break;
+        }
+        // Only suppress a bounce on the same source. Ignored clicks don't extend the window.
+        const auto elapsed = e.eventTime.toMilliseconds() - stMorphExitTime.toMilliseconds();
+        if (id == stClosedMorph && e.getNumberOfClicks() > 1 && elapsed >= 0 && elapsed < 120)
+            break;
+        stClosedMorph = -1;
+        lockMorph(id);
         break;
+    }
     case SK::toggle:
         if (id == 112)
             organAction(id);
@@ -286,8 +427,6 @@ void studioUp() {
 }
 void studioDouble(Point<float> a) {
     auto h = studioLayout(nullptr, a);
-    if (h.kind == SK::assign)
-        return lockMorph(h.id);
     if (studioContinuous(h.kind) && p.programReady() && p.generation == generation) {
         studioUp();
         setPanelValue(h.id, -1);
@@ -322,7 +461,9 @@ void studioWheel(Point<float> a, float dy) {
         } else
             v += delta;
         setPanelValue(h.id, jlimit(0, 127, v));
-    } else if (h.kind == SK::voice || h.kind == SK::vibrato)
+    } else if (h.kind == SK::step || h.kind == SK::more || h.kind == SK::less)
+        studioAdjust(h.kind, h.id, delta);
+    else if (h.kind == SK::voice || h.kind == SK::vibrato)
         studioPick(studioDestination(h), delta);
     else if (h.kind == SK::octave)
         octave(focused, delta);

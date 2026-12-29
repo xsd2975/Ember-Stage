@@ -93,7 +93,7 @@ enum class PanelTransfer { idle, copy, paste };
 PanelTransfer panelTransfer = PanelTransfer::idle;
 struct LayerClipboard {
     EditState body;
-    int source = -1;
+    int source = -1, level = 0;
     bool valid = false;
 };
 LayerClipboard layerClipboard;
@@ -108,20 +108,20 @@ static int transferRead(const EditState &s, int bit, int width = 1) {
 void captureLayerTransfer(int source) {
     layerClipboard = {};
     layerClipboard.source = source;
+    layerClipboard.level = p.level(source).load();
     layerClipboard.valid = true;
     for (int bit = 0; bit < 824 * 8; ++bit)
         if (editRead(bit, 1))
             layerClipboard.body.set(bit, 1, 1);
-    layerClipboard.body.paths[source] = edit.paths[source];
-    layerClipboard.body.io.pianos[source] = edit.io.pianos[source < 2 ? source : 0];
+    layerClipboard.body.paths[source] = pianoFile(source).getFullPathName();
+    if (source < 2)
+        layerClipboard.body.io.pianos[source] = edit.io.pianos[source];
 }
 bool pasteLayerTransfer(int target) {
     if (!layerClipboard.valid || layerClipboard.source < 0 ||
         layerSection(layerClipboard.source) != layerSection(target))
         return false;
     const int source = layerClipboard.source;
-    if (source == target)
-        return true;
     remember();
     const int width = layerRange(target);
     for (int i = 0; i < width; ++i)
@@ -142,7 +142,7 @@ bool pasteLayerTransfer(int target) {
         edit.io.pianos[target] = layerClipboard.body.io.pianos[source];
     rememberControl(Piano::levelParam + target);
     rememberLayer(p.scene.load());
-    p.level(target).store(p.level(source).load());
+    p.level(target).store(layerClipboard.level);
     p.layers[p.scene.load()].fetch_or(1 << target);
     edit.io.force |= 1 << target;
     focusLayer(target);
@@ -292,6 +292,7 @@ bool syncEditor() {
     if (!p.readEdit(edit, revision, generation))
         return false;
     if (previousGeneration != generation) {
+        stPage = stEffects;
         zoneDrag = -1;
         mixHover = -1;
         for (float &value : mixPeak)
@@ -423,16 +424,7 @@ void cyclePianoType(int ui) {
             if (pianoTypeOf(file) == (type + n) % 6)
                 return chooseSound(ui, file);
 }
-template <class Action> void panelMenu(PopupMenu &menu, Action action) {
-    menu.showMenuAsync(PopupMenu::Options().withParentComponent(this),
-                       [self = Component::SafePointer<Face>(this), gen = generation, action](int id) {
-                           if (!id || !self || !self->p.programReady() || gen != self->p.generation)
-                               return;
-                           self->recorded = false;
-                           action(id);
-                           self->commitPatch();
-                       });
-}
+#include "stage_panel_choices.h"
 void pickSound(int ui) {
     if (p.programReady())
         libraryView.open(isSyn(ui) ? Library::samples : ui < 2 ? Library::pianos : Library::organ, ui);
@@ -446,9 +438,10 @@ void octave(int ui, int delta) {
     flash(partName[ui], "Octave   " + String(n));
 }
 void splitMenu() {
-    PopupMenu menu;
+    PanelChoices menu;
+    menu.title = "Keyboard split";
     for (int j = 0; j < 3; ++j) {
-        PopupMenu m;
+        PanelChoices m;
         int bit = 44 + j * 4;
         m.addItem(10 + j, "Off", true, !editRead(41 + j, 1));
         for (int i = 0; i < 11; i++) {
@@ -489,7 +482,7 @@ void zoneMenu(int ui) {
     if (!editRead(40, 1))
         return splitMenu();
     int mask = editRead(41, 3), bit = layerBits[ui] + (isSyn(ui) ? 50 : 0);
-    PopupMenu m;
+    PanelChoices m;
     m.addSectionHeader(String(partName[ui]) + "   /   " + artistSplits());
     auto add = [&](int code, String s) { m.addItem(1 + code, s, true, editRead(bit, 4) == code); };
     if (mask == 7) {

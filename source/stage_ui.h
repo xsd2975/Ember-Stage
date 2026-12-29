@@ -117,6 +117,7 @@ void useToolbar(int i) {
             }
         } else if (view == studioView) {
             stSplitOpen = false;
+            stPage = stEffects;
             p.solo = -1;
         }
         stHot = {};

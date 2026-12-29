@@ -1019,6 +1019,8 @@ class Face final : public AudioProcessorEditor, private Timer, public FileDragAn
         bool edited = syncEditor();
         if (stPicker && (view != studioView || !studioPickerValid()))
             studioClosePicker();
+        if (panelDisplay.isVisible() && !panelDisplay.valid())
+            panelDisplay.close();
         controllerTick();
         if (libraryView.isVisible() && !libraryView.valid())
             libraryView.close();
@@ -1028,6 +1030,7 @@ class Face final : public AudioProcessorEditor, private Timer, public FileDragAn
         if (view == 0)
             mixerMeters();
         if (view == studioView) {
+            studioInfo();
             studioMeters();
             studioMotion(now);
         }
@@ -1092,6 +1095,8 @@ class Face final : public AudioProcessorEditor, private Timer, public FileDragAn
             refreshBanks();
         addChildComponent(libraryView);
         addChildComponent(exactValue);
+        addChildComponent(panelDisplay);
+        panelDisplay.setBounds(0, 52, 1200, 620);
         exactValue.onEscapeKey = [this] { closeContext(); };
         exactValue.onReturnKey = [this] {
             if (!contextId || exactValue.getText().isEmpty()) return;
@@ -1166,6 +1171,8 @@ class Face final : public AudioProcessorEditor, private Timer, public FileDragAn
         // Panic stays accessible during loading, MIDI Learn and popup selection.
         if (toolbarAt(a) == 2)
             return useToolbar(2);
+        if (panelDisplay.isVisible())
+            panelDisplay.close();
         if (learnId) {
             if (conflict && SBox(740,14,106,27).contains(a)) finishLearn(true);
             else stopLearn();
@@ -1296,6 +1303,7 @@ class Face final : public AudioProcessorEditor, private Timer, public FileDragAn
             if (learnId) { stopLearn(); return true; }
             if (contextId) { closeContext(); return true; }
             if (view == studioView && stSplitOpen) { toggleStudioSplit(); return true; }
+            if (view == studioView && stPage != stEffects) { showStudioPage(stEffects); return true; }
             if (!view && (dockZones || dockSound)) { showDock(false, false); return true; }
             if (assignMorph >= 0) {
                 assignMorph = lockedSource = -1;

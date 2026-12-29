@@ -26,7 +26,7 @@ static String studioModel(int id, int code) {
 void studioClosePicker() {
     stPicker = 0;
     stHot = {};
-    setWantsKeyboardFocus(morphLocked());
+    setWantsKeyboardFocus(morphLocked() || stPage != stEffects);
     repaint();
 }
 bool studioPickerValid() const {

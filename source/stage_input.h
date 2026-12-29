@@ -94,6 +94,17 @@ void activateLayer(int ui) {
 bool needsPianoSound(int ui) const {
     return ui < 2 && !p.artistPanel().kinds[ui] && edit.paths[ui].isEmpty() && !currentIsInit();
 }
+static constexpr int bendRanges[] = {1, 2, 3, 4, 5, 7, 10, 12, 24};
+void setBendRange(int base, int index) {
+    editWrite(base + 58, 1, 1);
+    editWrite(base + 59, 4, index);
+    flash("PITCH STICK", String(bendRanges[index]) + " st");
+}
+void setSynthPan(int bit, int raw) {
+    writeField(bit, 7, raw & 127);
+    flash("SYNTH PAN", raw == 0 ? String("Centre") :
+              String(raw < 0 ? "Left " : "Right ") + String(std::abs(raw) / 6));
+}
 void layerButton(int ui, bool longPress) {
     if (panelTransfer == PanelTransfer::copy) {
         captureLayerTransfer(ui);
@@ -112,34 +123,27 @@ void layerButton(int ui, bool longPress) {
         bool pitch = ui == 4 || ui == 1 || ui == 5;
         if (ui == 6) {
             const int bit = 2759 + 31 * synLayer;
-            PopupMenu m;
+            PanelChoices m;
+            m.style = PanelChoices::pan;
             m.addSectionHeader(String(partName[target]) + "    /    Pan");
             for (int n = -60; n <= 60; n += 6) {
                 String text = n == 0 ? "Centre" : String(n < 0 ? "L " : "R ") + String(std::abs(n) / 6);
                 m.addItem(61 + n, text, true, (n & 127) == editRead(bit, 7));
             }
-            panelMenu(m, [this, bit](int id) {
-                writeField(bit, 7, (id - 61) & 127);
-                flash("SYNTH PAN",
-                      id == 61 ? String("Centre")
-                               : String(id < 61 ? "Left " : "Right ") + String(std::abs(id - 61) / 6));
-            });
+            panelMenu(m, [this, bit](int id) { setSynthPan(bit, id - 61); });
             return;
         }
         if (ui == 5 && longPress) {
-            PopupMenu m;
+            PanelChoices m;
             const int b = layerBits[target] + 59;
+            m.style = PanelChoices::bend;
             m.addSectionHeader(String(partName[target]) + "    /    Pitch stick range");
             int i = 0;
-            for (int semitones : {1, 2, 3, 4, 5, 7, 10, 12, 24}) {
+            for (int semitones : bendRanges) {
                 m.addItem(i + 1, String(semitones) + " st", true, editRead(b, 4) == i);
                 ++i;
             }
-            panelMenu(m, [this, b](int n) {
-                editWrite(b - 1, 1, 1);
-                editWrite(b, 4, n - 1);
-                flash("PITCH STICK", "Range saved");
-            });
+            panelMenu(m, [this, b](int n) { setBendRange(b - 59, n - 1); });
             return;
         }
         int pos = target < 2      ? layerBits[target] + (pitch ? 8 : 9)

@@ -71,6 +71,8 @@ void studioMotion(double now) {
         auto motion = p.synthMotion[synLayer].load(std::memory_order_relaxed);
         int next = int(motion >> 24) - 1, previous = stArpStep;
         stArpStep = next < 0 || !menuValue(167) ? -1 : (next + synLength() - 1) % synLength();
+        if (stPage == stArpEdit && previous != stArpStep)
+            dirty(292, 335, 900, 111);
         if (synV(119, 2)) {
             stLfoPhase = (motion & 65535) / 65535.f;
             stLfoValue = ((motion >> 16) & 255) / 127.5f - 1.f;
@@ -95,6 +97,8 @@ void studioMotion(double now) {
         if (gate || now - stRelease < synTimeMs(menuValue(262 + studioEnv * 3), 2) + 100)
             dirty(880, 84, 296, 112);
     }
+    if (stPage != stEffects)
+        return;
     if (studioFx < 2) {
         int id = studioFx ? 206 : 204, v = menuValue(id);
         float hz = studioModHz(id, v);

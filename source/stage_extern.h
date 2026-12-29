@@ -16,7 +16,7 @@ void setExternMode(bool enabled) {
           !enabled ? String() : ch ? "MIDI Ch " + String(ch) : String("Channel off"));
 }
 void externMenu() {
-    PopupMenu menu;
+    PanelChoices menu;
     menu.addSectionHeader("Extern   /   Saved with this Program");
     menu.addItem(1, "Echo Global to Extern", true, edit.ext.echo);
     const char *curves[] = {"Soft", "Mid", "Hard"};
@@ -26,22 +26,22 @@ void externMenu() {
         const int ch = p.externChannels[i].load();
         const int base = Piano::extBase(i);
         const auto &l = edit.ext.layers[i];
-        PopupMenu layer, velocity, send;
+        PanelChoices layer, velocity, send;
         layer.addItem(offset, "Extern mode", true, editRead(base + 80, 1) != 0);
         for (int j = 0; j < 3; ++j)
             velocity.addItem(offset + 256 + j, curves[j], true, l.velocity == j);
         layer.addSubMenu("Velocity    /    " + String(curves[l.velocity]), velocity);
         auto numbers = [&](int field, String name, int current, int limit, bool off) {
-            PopupMenu select;
+            PanelChoices select;
             const int first = offset + field * 256;
             if (off)
                 select.addItem(first + 128, "Off", true, current < 0);
             for (int start = 0; start < limit; start += 16) {
-                PopupMenu group;
+                PanelChoices group;
                 const int end = jmin(start + 16, limit);
                 for (int j = start; j < end; ++j)
                     group.addItem(first + j, String(j), true, current == j);
-                select.addSubMenu(String(start) + " - " + String(end - 1), group, true, nullptr,
+                select.addSubMenu(String(start) + " - " + String(end - 1), group,
                                   current >= start && current < end);
             }
             layer.addSubMenu(name + "    /    " + (current < 0 ? String("Off") : String(current)), select);

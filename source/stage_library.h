@@ -854,7 +854,9 @@ struct Library : Component, private Timer {
 };
 Library libraryView{*this};
 void resized() override {
-    libraryView.setTransform(AffineTransform::scale(getWidth() / 1200.f, getHeight() / 672.f));
+    auto scale = AffineTransform::scale(getWidth() / 1200.f, getHeight() / 672.f);
+    libraryView.setTransform(scale);
+    panelDisplay.setTransform(scale);
 }
 void browseSound(int target, int gen) {
     bool sample = isSyn(target);

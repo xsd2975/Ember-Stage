@@ -1,6 +1,6 @@
 rect({0, 0, 192, 450}, 0xff242628);
 rect({0, 0, 192, 44}, 0xff191b1c);
-heading({16, 0, 64, 44}, "LAYERS", stText);
+button({6, 8, 70, 28}, "Program", SK::page, stProgramEdit, stPage == stProgramEdit, accent);
 text({76, 0, 40, 44}, "Scene", 14, stSub);
 for (int i = 0; i < 2; ++i)
     button(stCell({120, 8, 60, 28}, i, 2, 4), i ? "B" : "A", SK::action, 500 + i, p.scene == i, stText);
@@ -46,7 +46,11 @@ rect({205, 14, 3, 16}, accent);
 text({216, 0, 98, 44}, String(partName[layer]).toUpperCase(), 17, stText, left, true);
 for (float x : {528.f, 714.f, 862.f})
     rect({x, 11, 1, 22}, stLine);
-button({316, 8, 116, 28}, "Layer presets", SK::action, parts);
+button({312, 8, 72, 28}, "Presets", SK::action, parts);
+button({388, 8, 48, 28}, sectionEdit ? "All" : "Edit", SK::page, stLayerEdit,
+       sectionEdit || studioPage() == stLayerEdit, accent);
+if (sectionEdit)
+    rect({215, 35, 73, 2}, accent);
 button({440, 8, 84, 28}, "Zones", SK::action, zonesButton, editRead(40, 1), accent);
 button({536, 8, 88, 28}, "Sustain", SK::action, toggleSustain, editRead(sustain, 1), accent);
 button({632, 8, 76, 28}, "Pitch", SK::action, toggleStick, editRead(stick, 1), accent);
@@ -65,6 +69,15 @@ if (isSyn(layer)) {
 plate = !isSyn(layer);
 if (layer < 2) {
     auto meta = pianoMeta(layer);
+    plate = false;
+    button({870, 8, 112, 28}, "Piano info", SK::page, stLayerEdit, studioPage() == stLayerEdit, accent);
+    if (meta.kind == 4) {
+        button({990, 8, 28, 28}, "-", SK::less, stPickup);
+        text({1018, 8, 142, 28}, "Pickup   " + choiceOf(editRead(base + 18, 2),
+             {"Neck", "Bridge", "In phase", "Out of phase"}), 14);
+        button({1160, 8, 28, 28}, "+", SK::more, stPickup);
+    }
+    plate = true;
     auto art = row(first, 56, 136);
     bool hot = hit(art, SK::action, source);
     if (canvas && canvas->clipRegionIntersects(art.toNearestInt()))
@@ -114,6 +127,15 @@ if (layer < 2) {
     }
     dial(stCell(row(last, 160, 80), 2, 3, 4), 97, "Master", 52);
 } else if (!isSyn(layer)) {
+    plate = false;
+    button({870, 8, 106, 28}, flashTop.startsWith("Organ ") && flashMid == "Synced" ? "Synced" : "Sync bars",
+           SK::action, stSyncBars);
+    if (!editRead(base + 9, 3))
+        button({978, 8, 98, 28}, "Poly perc.", SK::action, stPolyPerc, polyPercussion(orgLayer), accent);
+    int angle = editRead(508, 3);
+    button({1076, 8, 112, 28}, "Stop " + (angle ? String("angle ") + String(angle) : String("angle free")),
+           SK::more, stAngle);
+    plate = true;
 
     // The drawbar bank spans half the rack. The two sections on the right each use a quarter.
     auto bank = stCell({rackX, 44, rackW, 204}, 0, 2, 12);
@@ -180,4 +202,8 @@ if (layer < 2) {
 } else {
 #include "stage_studio_synth.h"
 }
+if (studioPage() == stEffects) {
 #include "stage_studio_fx.h"
+} else {
+#include "stage_studio_edit.h"
+}

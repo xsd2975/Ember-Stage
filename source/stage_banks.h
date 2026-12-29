@@ -219,25 +219,13 @@ void beginBankMode(BankMode mode) {
     repaint();
 }
 void storeAsDialog() {
-    auto *alert = new AlertWindow("Store Program As", "Choose a name and category, then select a destination.",
-                                 MessageBoxIconType::NoIcon, this);
-    alert->addTextEditor("name", p.captureProgram().name, "Name");
-    alert->getTextEditor("name")->setInputRestrictions(32);
-    alert->addComboBox("category", {"User", "Piano", "Organ", "EP", "Synth", "Bass", "Lead",
-                                   "Pad", "Strings", "Brass", "Split", "Layer", "FX", "Other"}, "Category");
-    alert->addButton("Choose slot", 1, KeyPress(KeyPress::returnKey));
-    alert->addButton("Cancel", 0, KeyPress(KeyPress::escapeKey));
-    alert->enterModalState(true, ModalCallbackFunction::create(
-        [self = Component::SafePointer<Face>(this), alert, gen = generation](int result) {
-            if (!self || !result || gen != self->p.generation)
-                return;
-            auto name = alert->getTextEditorContents("name").trim();
-            if (name.isEmpty())
-                return self->flash("STORE AS", "Name required");
-            self->beginBankMode(BankMode::store);
-            self->storeName = name;
-            self->storeCategory = alert->getComboBoxComponent("category")->getText();
-        }), true);
+    PanelChoices menu;
+    menu.title = "Store program as";
+    menu.style = PanelChoices::store;
+    for (auto category : {"User", "Piano", "Organ", "EP", "Synth", "Bass", "Lead",
+                          "Pad", "Strings", "Brass", "Split", "Layer", "FX", "Other"})
+        menu.addItem((int)menu.entries.size() + 1, category);
+    panelDisplay.open(std::move(menu), {});
 }
 void commitStore() {
     if (p.busy() || !p.programReady())

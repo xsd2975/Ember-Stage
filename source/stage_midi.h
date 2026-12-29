@@ -26,12 +26,11 @@ bool readMidiFocus() {
     return true;
 }
 void auxMenu() {
-    PopupMenu menu;
+    PanelChoices menu;
     menu.addSectionHeader("Aux KB   /   Program");
     menu.addItem(1, "Enable", true, edit.auxEnabled);
     for (int k : {3, 4, 0, 1, 2, 5, 6})
         menu.addItem(10 + k, partName[k], true, (edit.auxMask & (1 << k)) != 0);
-    menu.addSeparator();
     menu.addSectionHeader("Velocity curve");
     int i = 0;
     for (auto name : {"Soft", "Medium", "Hard"}) {
@@ -51,10 +50,10 @@ void auxMenu() {
     });
 }
 void midiMenu() {
-    PopupMenu menu;
+    PanelChoices menu;
     menu.addSectionHeader("MIDI   /   Channels");
-    auto channel = [](PopupMenu &m, int which, String name, int current) {
-        PopupMenu sub;
+    auto channel = [](PanelChoices &m, int which, String name, int current) {
+        PanelChoices sub;
         auto label = [](int i) { return i == 17 ? String("Omni") : i ? String(i) : String("Off"); };
         for (int j = 0; j <= (which == 0 ? 17 : 16); ++j)
             sub.addItem(100 + which * 20 + j, label(j), true, j == current);
@@ -63,7 +62,7 @@ void midiMenu() {
     channel(menu, 0, "Global", p.globalChannel);
     channel(menu, 1, "Aux KB", p.auxChannel);
     for (int sec = 0; sec < 3; ++sec) {
-        PopupMenu sub;
+        PanelChoices sub;
         bool linked = p.sectionChannels.load() & (1 << sec);
         sub.addItem(10 + sec, "Section   /   Use A for all layers", true, linked);
         for (int layer : Piano::groupLayers[sec])
@@ -71,16 +70,15 @@ void midiMenu() {
                 channel(sub, 2 + layer, partName[layer], p.layerChannels[layer]);
         menu.addSubMenu(sec == 0 ? "Organ" : sec == 1 ? "Piano" : "Synth", sub);
     }
-    PopupMenu ext;
+    PanelChoices ext;
     for (int i = 0; i < 3; ++i)
         channel(ext, 9 + i, "Extern " + String::charToString('A' + i), p.externChannels[i]);
     menu.addSubMenu("Extern", ext);
-    menu.addSeparator();
     menu.addItem(1, "Local keyboard", true, p.localOn);
     menu.addItem(2, "CC + NRPN", true, p.useNrpn);
     menu.addItem(3, "Transpose MIDI at output", true, p.transposeOut);
     auto mode = [&](int base, String name, int current) {
-        PopupMenu sub;
+        PanelChoices sub;
         const char *modes[] = {"Off", "Send", "Receive", "Send + Receive"};
         for (int j = 0; j < 4; ++j)
             sub.addItem(base + j, modes[j], true, j == current);

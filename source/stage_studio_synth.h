@@ -52,6 +52,11 @@ if (synP(80)) {
 } else {
     auto uni = header.removeFromRight(77);
     rect(header, stLCD);
+    if (!synP(0)) {
+        auto info = header.removeFromRight(58);
+        bool hot = hit(info, SK::page, stLayerEdit);
+        text(info, "INFO", 13, hot ? stText : ink, Justification::centred, true);
+    }
     text(header, (synP(0) ? "OSC WAVEFORM" : "SAMPLE") + suffix, 14, ink);
     bool uniHot = hit(uni.expanded(0, 2), SK::cycle, 188);
     int unison = synP(298, 2);
@@ -118,7 +123,19 @@ for (int i = 0; i < 3; ++i)
     button(stCell(row(lastMod, 44, 36), i, 3, 1), choiceOf(i, {"Osc env", "Filter env", "Amp env"}),
            SK::envTab, i, studioEnv == i, stLCD);
 const auto controlRow = row(mid, 88, 28);
-auto synField = [&](int i) { return stCell(row(mid, 198, 38), i, 3, 6); };
+auto synField = [&](int i) { return stCell(row(mid, 194, 28), i, 3, 6); };
+if (studioSynth < 3) {
+    int group = studioSynth == 0 ? 2852 : studioSynth == 1 ? 2854 : 2853;
+    auto options = row(mid, 224, 25);
+    button(stCell(options, 0, 3), "Group", SK::action, stFilterGroup + studioSynth, editRead(group, 1), stMint);
+    if (studioSynth == 2) {
+        button(stCell(options, 1, 3), "KB sync", SK::action, stKbSync, synP(131), stMint);
+        button(stCell(options, 2, 3), "Pattern", SK::page, stArpEdit, stPage == stArpEdit || synP(130), stMint);
+    } else {
+        button(stCell(options, 1, 3), "KB hold", SK::toggle, 166, editRead(2855, 1), stMint);
+        button(stCell(options, 2, 3), "Exclude", SK::action, stExclude, !synP(126), stMint);
+    }
+}
 if (studioSynth == 0) {
     power(controlRow.withWidth(32), 187, stMint);
     auto filterKey = [&](int i) { return stCell(controlRow.withTrimmedLeft(36), i, 3, 4); };
@@ -313,5 +330,13 @@ for (int i = 0; i < 3; ++i) {
     bool hot = hit({n.x - 9, n.y - 9, 18, 18}, SK::envNode, env + i) || studioHot(SK::dial, env + i);
     dot(n.x, n.y, hot ? 6.f : 4.5f, hot ? stText : stLCD);
     dot(n.x, n.y, 2, ink);
-    field(stCell(row(last, 198, 38), i, 3, 6), env + i, choiceOf(i, {"Attack", "Decay", "Release"}), stLCD);
+    field(stCell(row(last, 194, 28), i, 3, 6), env + i, choiceOf(i, {"Attack", "Decay", "Release"}), stLCD);
 }
+auto envOptions = row(last, 224, 25);
+if (studioEnv == 0) {
+    button(stCell(envOptions, 0, 2), "Env to pitch", SK::toggle, 286, synV(115), stLCD);
+    button(stCell(envOptions, 1, 2), "Osc velocity", SK::toggle, 285, synV(116), stLCD);
+} else if (studioEnv == 1)
+    button(envOptions, "Filter velocity", SK::toggle, 283, synV(331), stLCD);
+else
+    button(envOptions, "Amp velocity    " + choiceOf(synV(208, 2), {"Off", "I", "II", "III"}), SK::cycle, 284);

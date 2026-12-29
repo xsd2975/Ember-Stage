@@ -321,6 +321,7 @@ int main(int argc, char **argv) {
         return 21;
 
 #include "smoke_studio.h"
+#include "smoke_studio_edit.h"
 #include "smoke_global_fx.h"
 #include "smoke_mixer.h"
 #include "smoke_programs.h"

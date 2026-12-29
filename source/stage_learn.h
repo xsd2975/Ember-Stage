@@ -211,7 +211,7 @@ void removeMapping(int slot) {
     flash("MIDI", "Mapping removed");
 }
 void controllerTick() {
-    if (!contextId && !learnId && !morphLocked() && !(view == studioView && stSplitOpen) &&
+    if (!contextId && !learnId && !morphLocked() && !(view == studioView && (stSplitOpen || stPicker || stPage != stEffects)) &&
         !(!view && (dockZones || dockSound)) && view != settingsView && getWantsKeyboardFocus()) {
         if (hasKeyboardFocus(false))
             giveAwayKeyboardFocus();
@@ -267,6 +267,7 @@ void closeContext() {
     exactValue.setVisible(false);
     repaint();
 }
+static bool isMorphSource(int id) { return id >= 131 && id <= 133; }
 void openContext(int id, Point<float> a) {
     auto *d = Piano::destination(id);
     if (!d || !p.programReady())
@@ -276,7 +277,9 @@ void openContext(int id, Point<float> a) {
     contextId = id;
     contextSlot = matchRoute(*d);
     contextPoint = {-1, -1};
-    float h = morphable(id) && (id > 96 || drawbarPreset()) ? 244.f : 192.f;
+    float h = isMorphSource(id) ? 304.f : morphable(id) && (id > 96 || drawbarPreset()) ? 244.f : 192.f;
+    if (isMorphSource(id) && view == studioView)
+        a = {a.x - 137, 444 - h};
     contextBox = {jlimit(8.f, 918.f, a.x), jlimit(6.f, 614.f - h, a.y), 274, h};
     setWantsKeyboardFocus(true);
     if (isShowing())
@@ -318,7 +321,14 @@ void paintContext(Graphics &g) {
     if (!enteringValue)
         row(3, editEndpoint(d.id) ? "Enter endpoint..." : "Enter value...", String(menuValue(d.id)) + " / 127");
     row(4, editEndpoint(d.id) ? "Clear this endpoint" : "Reset to default");
-    if (morphable(contextId) && (contextId > 96 || drawbarPreset())) {
+    if (isMorphSource(contextId)) {
+        const bool used = hasMorphSource(contextId - 131);
+        label(g, contextRow(5).reduced(9, 0), "MORPH ASSIGNMENTS", 13, grey, Justification::centredLeft);
+        row(6, "Copy", used ? "All layers" : "Empty", used);
+        row(7, "Paste", copiedMorph.source < 0 ? String() : "From " + String(morphSources[copiedMorph.source]),
+            copiedMorph.source >= 0);
+        row(8, "Clear", "All layers", used);
+    } else if (morphable(contextId) && (contextId > 96 || drawbarPreset())) {
         label(g, contextRow(5).reduced(9, 0), "EDIT MORPH ENDPOINT", 13, grey, Justification::centredLeft);
         for (int i = 0; i < 3; ++i) {
             auto box = contextRow(6).withWidth(86).translated(87.f * i, 0).reduced(2, 2);
@@ -459,6 +469,23 @@ void contextInput(Point<float> a) {
             exactValue.grabKeyboardFocus();
         exactValue.selectAll();
         return;
+    }
+    if (isMorphSource(id) && contextBox.contains(a) && a.y >= contextRow(5).getY()) {
+        int src = id - 131;
+        bool paste = contextRow(7).contains(a);
+        if (contextRow(6).contains(a) && hasMorphSource(src))
+            copyMorphSource(src);
+        else if ((paste && copiedMorph.source >= 0) || (contextRow(8).contains(a) && hasMorphSource(src))) {
+            recorded = false;
+            if (assignMorph == src) {
+                lockedSource = assignMorph = -1;
+                flashTop.clear();
+            }
+            replaceMorphSource(src, paste ? &copiedMorph : nullptr);
+            commitPatch();
+        } else
+            return;
+        return closeContext();
     }
     closeContext();
     if (contextRow(0).contains(a))

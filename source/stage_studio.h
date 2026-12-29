@@ -24,7 +24,11 @@ enum class SK {
     voice,
     vibrato,
     octave,
-    option
+    option,
+    page,
+    less,
+    more,
+    step
 };
 struct StudioHit {
     SK kind = SK::none;
@@ -64,8 +68,66 @@ enum StudioAction {
     splitButton,
     doneSplit,
     bypassSplit,
-    groupFx
+    groupFx,
+    stSection,
+    stCopyLayer,
+    stPasteLayer,
+    stInitLayer,
+    stInitSound,
+    stSectionLoad,
+    stSectionStore,
+    stLayerStore,
+    stScenePedal,
+    stPedalTap,
+    stClockTap,
+    stKbs,
+    stTransposeOn,
+    stAllFxOff,
+    stSyncBars,
+    stPolyPerc,
+    stExclude,
+    stKbSync,
+    stPatternOn,
+    stFilterGroup,
+    stLfoGroup,
+    stArpGroup,
+    stTempo,
+    stTranspose,
+    stBend,
+    stPan,
+    stLength,
+    stPattern,
+    stPickup,
+    stAngle,
+    stCopyProgram,
+    stPasteProgram
 };
+enum StudioPage { stEffects, stLayerEdit, stProgramEdit, stArpEdit };
+StudioPage stPage = stEffects;
+File stInfoFile;
+String stInfoSize;
+void studioInfo() {
+    if (studioPage() != stLayerEdit)
+        return;
+    auto file = pianoFile(focused);
+    if (stInfoFile != file) {
+        stInfoFile = file;
+        stInfoSize = file == File{} ? String() : file.existsAsFile() ?
+            String(file.getSize() / 1048576., 2) + " MB" : String("File missing");
+        repaint();
+    }
+}
+StudioPage studioPage() const {
+    return stPage == stArpEdit && !isSyn(focused) ? stLayerEdit : stPage;
+}
+void showStudioPage(StudioPage page) {
+    stPage = page;
+    stHot = {};
+    setWantsKeyboardFocus(page != stEffects || morphLocked());
+    if (page != stEffects && isShowing())
+        grabKeyboardFocus();
+    repaint();
+}
 // All panel positions are in the same 1200-unit space as the hardware strip.
 // The main rack is twelve columns on an 83-unit pitch, with 12-unit insets.
 static constexpr float rackX = 204, rackW = 984, layerRowH = 58, layerTop = 44;
@@ -137,8 +199,8 @@ float studioGain(int i, int note) const {
 void toggleStudioSplit() {
     stSplitOpen = !stSplitOpen;
     stHot = {};
-    setWantsKeyboardFocus(stSplitOpen || morphLocked());
-    if (stSplitOpen && isShowing())
+    setWantsKeyboardFocus(stSplitOpen || stPage != stEffects || morphLocked());
+    if (getWantsKeyboardFocus() && isShowing())
         grabKeyboardFocus();
     repaint();
 }
@@ -151,6 +213,8 @@ int studioLayerAt(Point<float> a) const {
 
 int studioFx = 5, studioSynth = 0, studioEnv = 2;
 StudioHit stDrag, stHot;
+int stClosedMorph = -1;
+Time stMorphExitTime;
 int stStart = 0, stGeneration = 0, stFocus = 0, stParam = -1;
 float stPeak[2]{};
 void studioMeters() {
@@ -392,7 +456,7 @@ StudioHit studioLayout(Graphics *canvas, Point<float> at = {-1, -1}) {
         if ((kind == SK::assign && selected) || (kind == SK::toggle && editEndpoint(id)))
             studioHalo(*canvas, b);
         const bool list = (kind == SK::action || kind == SK::cycle) && studioHasList(id);
-        const bool tab = kind == SK::envTab || kind == SK::synthTab ||
+        const bool tab = kind == SK::envTab || kind == SK::synthTab || kind == SK::page ||
                          (kind == SK::action && id >= oscMode && id <= extMode);
         const bool solo = kind == SK::solo;
         const bool key = solo || kind == SK::point || kind == SK::fade ||
@@ -400,7 +464,9 @@ StudioHit studioLayout(Graphics *canvas, Point<float> at = {-1, -1}) {
         const bool lamp = kind == SK::toggle || (kind == SK::action &&
             (id == toggleSustain || id == toggleStick || id == zonesButton || id == globalFx ||
              id == groupFx || id == delaySync || id == analogDelay || id == pingPong ||
-             id == closeMic || (id >= softRelease && id <= pedalNoise)));
+             id == closeMic || (id >= softRelease && id <= pedalNoise) || id == stSection ||
+             id == stScenePedal || id == stPedalTap || id == stTransposeOn ||
+             (id >= stPolyPerc && id <= stArpGroup)));
         uint32 fg = plate ? finish.print : stText, muted = plate ? finish.secondary : 0xffabadad;
         if (hot)
             rect(b, plate ? 0x24ffffff : 0x16ffffff, 2);
@@ -423,7 +489,9 @@ StudioHit studioLayout(Graphics *canvas, Point<float> at = {-1, -1}) {
         if (lamp || kind == SK::assign) {
             float x = b.getX() + 8, y = b.getCentreY();
             dot(x, y, 3.6f, plate && !finish.dark ? 0xff9d9d96 : 0xff101113);
-            dot(x, y, 2.6f, selected ? (plate ? finish.accent : col) : plate && !finish.dark ? 0xffc1c1b9 : 0xff505354);
+            bool assigned = kind == SK::assign && canvas && hasMorphSource(id);
+            dot(x, y, 2.6f, selected ? (plate ? finish.accent : col) : assigned ? stMint :
+                 plate && !finish.dark ? 0xffc1c1b9 : 0xff505354);
             text(b.withTrimmedLeft(17), title, 14, selected || hot ? fg : muted, left, selected);
             return;
         }
@@ -495,7 +563,8 @@ StudioHit studioLayout(Graphics *canvas, Point<float> at = {-1, -1}) {
     plate = false;
     rect({0, 448, 1200, 52}, 0xff232527);
     rect({0, 448, 1200, 1}, stLine);
-    heading({16, 448, 80, 52}, morphLocked() ? "LOCKED" : "MORPH", morphLocked() ? stBlue : stText);
+    text({8, 460, 88, 28}, morphLocked() ? "LOCKED" : "MORPH", 13,
+         morphLocked() ? stBlue : stSub, Justification::centred, true);
     for (int i = 0; i < 3; ++i) {
         float x = 104.f + 200 * i;
         button({x, 460, 92, 28}, studioCaption(SK::track, 131 + i, morphSources[i]), SK::assign, i,
