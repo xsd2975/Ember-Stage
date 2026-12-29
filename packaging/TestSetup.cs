@@ -40,7 +40,12 @@ class TestSetup {
             using(form=(Form)Activator.CreateInstance(type)) {
                 Show("target/Setup-existing");
                 Console.WriteLine(Field<Label>("summary").Text+"   "+Field<Label>("space").Text);
-                Check(!Field<CheckBox>("keep").Visible || Field<CheckBox>("keep").Checked,"installed components retained");
+                Check(Field<CheckBox>("keep").Checked==(bool)asm.GetType("Package").GetProperty("Current").GetValue(null,null),
+                      "update an older package by default");
+                foreach(string key in new[]{"vst","app"}) {
+                    var box=Field<CheckBox>(key);
+                    Check(box.Enabled || box.Checked || Field<CheckBox>("keep").Checked,"retain installed component "+key);
+                }
                 form.Close();
             }
             var cfg=Path.Combine(temp,"isolated.library");

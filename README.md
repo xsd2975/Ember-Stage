@@ -2,6 +2,10 @@
 
 A performance keyboard for **Windows x64**. Play two organ layers, two piano layers and three synth layers as a VST3 instrument or standalone application.
 
+**[Download for Windows](https://github.com/xsd2975/Ember-Stage/releases)** · [Build and test results](https://github.com/xsd2975/Ember-Stage/actions/workflows/windows.yml)
+
+Choose the **Setup.exe** asset to install VST3, standalone or both. **Pre-release** marks a beta. Stable builds carry a plain version number. The installer is unsigned. Compare its SHA-256 with the adjacent `.sha256` file using PowerShell `Get-FileHash`. Both channels share the same installation. Save your projects and close your host before updating.
+
 ![Stage 88 showing the full keyboard and overlapping organ, piano and synth zones](docs/stage-88.png)
 
 This is an independent project inspired by the Nord Stage 4. It is not affiliated with, endorsed by or licensed by Clavia DMI AB. Hardware comparison is still in progress. No Nord samples, programs, update packages or extracted wavetables are included.
@@ -56,6 +60,8 @@ The [24 measurement groups](docs/Calibration-reference.md) document historical t
 If you have a Stage 4, please [open a hardware comparison](https://github.com/xsd2975/Ember-Stage/issues/new?template=hardware-comparison.md). Start with one dry layer and the same MIDI input on both sides. Change one control at a time. Report the OS version, sound name, settings and the difference you hear or measure. Please keep proprietary files out of reports.
 
 ## 中文说明
+
+[下载 Windows 安装程序](https://github.com/xsd2975/Ember-Stage/releases)。展开 Assets，下载文件名以 `Setup.exe` 结尾的文件。标有 Pre-release 的是测试版，正式版使用纯数字版本号。安装程序未签名，旁边的 .sha256 文件可用于核对下载内容。两种版本共用安装位置，升级前请保存工程并关闭宿主。
 
 Ember Stage 是独立开发的 Windows 软件舞台键盘，提供 VST3 和独立版。支持双风琴、双钢琴、三层合成器、场景切换、分区、Morph 和 MIDI 学习。上面的 PowerShell 命令可直接构建带音色选择页的安装器。
 

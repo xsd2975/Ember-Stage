@@ -1,5 +1,9 @@
 cmake_minimum_required(VERSION 3.24)
-project(Ember VERSION 0.1.0 LANGUAGES C CXX)
+set(EMBER_VERSION "0.1.2")
+if(DEFINED ENV{EMBER_VERSION})
+    set(EMBER_VERSION "$ENV{EMBER_VERSION}")
+endif()
+project(Ember VERSION ${EMBER_VERSION} LANGUAGES C CXX)
 set(CMAKE_CXX_STANDARD 20)
 if(DEFINED ENV{EMBER_PACKAGE_DIR})
  # The packaging build also compiles Rust with +crt-static.

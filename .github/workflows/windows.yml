@@ -1,0 +1,107 @@
+name: Windows build and release
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+    tags:
+      - 'v*.*.*'
+      - '!v*-*'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-2022
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: Ember-Stage
+    outputs:
+      tag: ${{ steps.version.outputs.tag }}
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          path: Ember-Stage
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Select installer version
+        id: version
+        run: |
+          $v = ./packaging/ci-version.ps1 -Ref $env:GITHUB_REF -RunNumber $env:GITHUB_RUN_NUMBER
+          "tag=$($v.Tag)" >> $env:GITHUB_OUTPUT
+          "APP_VERSION=$($v.Version)" >> $env:GITHUB_ENV
+          "BETA_NUMBER=$($v.Beta)" >> $env:GITHUB_ENV
+          "SETUP=Ember-Stage-$($v.Tag.Substring(1))-win-x64-Setup.exe" >> $env:GITHUB_ENV
+      - name: Check out drawbar
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          repository: jmoo/drawbar
+          ref: 10d39baa2172dcf837c75d23e6a93c157ca9ac39
+          path: drawbar
+          persist-credentials: false
+      - name: Check out JUCE 9.0.2
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          repository: juce-framework/JUCE
+          ref: 72782788ce18c2d4d760b28e0921d6ffc6431102
+          path: JUCE
+          persist-credentials: false
+      - name: Test Rust DSP
+        run: |
+          rustup default stable-x86_64-pc-windows-msvc
+          if ($LASTEXITCODE) { throw 'Rust setup failed' }
+          ./source/dev.cmd cargo test --locked --release
+      - name: Build VST3, standalone and installer
+        run: |
+          ./packaging/build.ps1 -Work "$env:RUNNER_TEMP/ember" -Version $env:APP_VERSION -Beta $env:BETA_NUMBER
+      - name: Test playback, editor and installer offline
+        run: |
+          ./packaging/test-offline.ps1 -Work "$env:RUNNER_TEMP/ember" -Setup "dist/$env:SETUP"
+      - name: Preserve tested installer
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: Ember-Stage-${{ steps.version.outputs.tag }}-win-x64
+          path: |
+            Ember-Stage/dist/${{ env.SETUP }}
+            Ember-Stage/dist/${{ env.SETUP }}.sha256
+          if-no-files-found: error
+          retention-days: 14
+          compression-level: 0
+
+  publish:
+    needs: build
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: Ember-Stage-${{ needs.build.outputs.tag }}-win-x64
+      - name: Publish the verified Windows installer
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.build.outputs.tag }}
+        run: |
+          set -euo pipefail
+          setup="Ember-Stage-${TAG#v}-win-x64-Setup.exe"
+          test -s "$setup"
+          sha256sum --check "$setup.sha256"
+          if [[ "$GITHUB_REF" == refs/heads/main ]]; then
+            [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+-beta\.[0-9]+$ ]]
+            flags=(--target "$GITHUB_SHA" --prerelease --latest=false)
+          else
+            [[ "$GITHUB_REF" == "refs/tags/$TAG" && "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+            flags=(--verify-tag)
+          fi
+          gh release create "$TAG" "$setup" "$setup.sha256" --repo "$GITHUB_REPOSITORY" \
+            --title "Ember Stage $TAG" "${flags[@]}" \
+            --notes "Windows x64 installer for VST3 and standalone. Unsigned. Optional sounds are downloaded separately. [Source and build instructions](https://github.com/$GITHUB_REPOSITORY/tree/$GITHUB_SHA)."
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json url --jq .url >> "$GITHUB_STEP_SUMMARY"

@@ -11,7 +11,6 @@ using System.Reflection;
 using System.Runtime.InteropServices;
 
 [assembly: AssemblyTitle("Ember Stage Setup")]
-[assembly: AssemblyVersion("0.1.1.0")]
 
 static class Package {
     [DllImport("msi.dll", CharSet=CharSet.Unicode)]
@@ -19,17 +18,26 @@ static class Package {
     [DllImport("msi.dll", CharSet=CharSet.Unicode)]
     static extern int MsiQueryFeatureState(string product,string feature);
     const string Old="{44746663-B341-414E-AFA6-364FCCBED318}";
-    const string Current="{FA9C42FD-5D4C-4594-AFFD-319DAF1D7AD7}";
-    public static bool Installed {get {return MsiQueryProductState(Current)==5 || MsiQueryProductState(Old)==5;}}
+    [DllImport("msi.dll", CharSet=CharSet.Unicode)]
+    static extern uint MsiEnumRelatedProducts(string upgrade,uint reserved,uint index,System.Text.StringBuilder product);
+    static IEnumerable<string> Products() {
+        var id=new System.Text.StringBuilder(39);
+        for(uint i=0;MsiEnumRelatedProducts(BuildInfo.Upgrade,0,i,id)==0;i++) {
+            var product=id.ToString();
+            if(MsiQueryProductState(product)==5) yield return product;
+        }
+    }
+    public static bool Installed {get {return Products().Any();}}
+    public static bool Current {get {return MsiQueryProductState(BuildInfo.Product)==5;}}
     public static bool Has(string feature) {
-        return MsiQueryFeatureState(Current,feature)==3 || MsiQueryFeatureState(Old,"Main")==3;
+        return Products().Any(id=>MsiQueryFeatureState(id,id==Old?"Main":feature)==3);
     }
     public static string Features(bool plugin,bool player) {
         return "Main"+(plugin?",VST3":"")+(player?",Standalone":"");
     }
     public static string Unpack(string folder) {
         var asm=typeof(Package).Assembly;
-        string file=Path.Combine(folder,"Ember-Stage-0.1.1.msi");
+        string file=Path.Combine(folder,"Ember-Stage-"+BuildInfo.Label+".msi");
         string sha;
         using(var reader=new StreamReader(asm.GetManifestResourceStream("sha256.txt"))) sha=reader.ReadToEnd().Trim();
         Directory.CreateDirectory(folder);
@@ -46,7 +54,7 @@ static class Package {
     }
     public static bool Install(string features) {
         // Keep the original MSI available to Windows Installer for later feature changes.
-        var folder=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"Ember Stage","Installer","0.1.1");
+        var folder=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"Ember Stage","Installer",BuildInfo.Label);
         var file=Unpack(folder);
         var log=Path.Combine(folder,"install.log");
         var start=new ProcessStartInfo(Path.Combine(Environment.SystemDirectory,"msiexec.exe"),
@@ -57,7 +65,7 @@ static class Package {
             p.WaitForExit();
             if(p.ExitCode==1602) throw new OperationCanceledException();
             if(p.ExitCode==3010) return true;
-            if(p.ExitCode!=0 || features.Split(',').Any(f=>MsiQueryFeatureState(Current,f)!=3))
+            if(p.ExitCode!=0 || features.Split(',').Any(f=>MsiQueryFeatureState(BuildInfo.Product,f)!=3))
                 throw new IOException("Windows Installer 返回 "+p.ExitCode+"。请关闭宿主后重试。\n日志位于 "+log);
         }
         return false;
@@ -120,7 +128,7 @@ sealed class Setup : Form {
         };
         var name=Put(title,new Label(),"EMBER STAGE",68,6,220,46);
         name.Font=new Font("Segoe UI",16,FontStyle.Bold);name.ForeColor=Color.White;
-        var version=Put(title,new Label(),"安装与音色下载     /     0.1.1     Windows x64",534,8,338,42);
+        var version=Put(title,new Label(),"安装与音色下载   /   "+BuildInfo.Label+"   Windows x64",380,8,492,42);
         version.ForeColor=Color.Gainsboro;version.TextAlign=ContentAlignment.MiddleRight;
         Put(this,options,"",0,58,896,449);
         Put(options,new Label(),"程序组件",24,8,85,34).Font=new Font(Font,FontStyle.Bold);
@@ -129,7 +137,8 @@ sealed class Setup : Form {
         Put(options,new Label(),"含 Ember Library 音色管理器",362,8,246,34).ForeColor=dim;
         keep=Put(options,new CheckBox(),"保留已安装程序，仅管理音色",622,8,250,34);
         vst.Checked=app.Checked=true;
-        keep.Visible=keep.Checked=Package.Installed;
+        keep.Visible=Package.Installed;
+        keep.Checked=Package.Current;
         keep.CheckedChanged+=(s,e)=>{SetFeatures();Summary();};
         SetFeatures();
         Put(options,new Label(),"音色目录",24,50,85,32).Font=new Font(Font,FontStyle.Bold);

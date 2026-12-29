@@ -367,6 +367,17 @@ int main(int argc, char **argv) {
     if (!initXml || !initXml->hasAttribute("artistPanel") || !initXml->hasAttribute("editDelta") ||
         initXml->hasAttribute("file") || initXml->hasAttribute("fileS") || initXml->hasAttribute("levelA"))
         return 117;
+    // The remaining tests import separately licensed files.
+    if (argc == 2 && String(argv[1]) == "--ci") {
+        if (p.hasInit())
+            return 850;
+        p.setStateInformation(initState.getData(), (int)initState.getSize());
+        if (!waitEdit() || p.layers[0] != 4 || ui.synV(213, 7) != cutoffBefore - 1)
+            return 851;
+        render(105);
+        std::cout << "PASS: offline Init, seven layers, Program state and playback" << std::endl;
+        return 0;
+    }
     // Explicit layer drop must not redirect a sample to the focused layer.
     auto synB = ui.artistBox(5).getCentre();
     drop->filesDropped({sample.getFullPathName()}, roundToInt(synB.x), roundToInt(synB.y + 52));

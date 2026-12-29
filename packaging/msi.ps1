@@ -1,9 +1,8 @@
 # Build a single self-contained, per-machine MSI using Windows Installer and makecab.
-param([Parameter(Mandatory)][string]$Payload,[Parameter(Mandatory)][string]$Dist)
+param([Parameter(Mandatory)][string]$Payload,[Parameter(Mandatory)][string]$Dist,
+      [Parameter(Mandatory)][string]$Version,[Parameter(Mandatory)][string]$Product,
+      [Parameter(Mandatory)][string]$Upgrade)
 $ErrorActionPreference='Stop'
-$version='0.1.1'
-$product='{FA9C42FD-5D4C-4594-AFFD-319DAF1D7AD7}'
-$upgrade='{277DCD90-3373-4709-A08E-678C6B6F9D68}'
 $base="Ember-Stage-$version-win-x64"
 $files=@(
     @('Player','Ember Stage.exe','EMBER.EXE','APP','{41E55737-324A-4157-A73C-C813F2BBD501}'),
@@ -111,7 +110,9 @@ try {
     Invoke-InstallerMember $rec SetStream @(2,"$Payload\Ember.cab")
     Invoke-MsiSql 'INSERT INTO `_Streams` (`Name`,`Data`) VALUES (?,?)' $rec
     Add-InstallerTable Upgrade 'UpgradeCode CHAR(38) NOT NULL,VersionMin CHAR(20),VersionMax CHAR(20),Language CHAR(255),Attributes LONG NOT NULL,Remove CHAR(255),ActionProperty CHAR(72) NOT NULL' 'UpgradeCode,VersionMin,VersionMax,Language,Attributes'
-    Add-InstallerRow Upgrade 'UpgradeCode,VersionMax,Attributes,ActionProperty' @($upgrade,$version,1,'PREVIOUSVERSIONS')
+    # MSI compares three numeric fields. Include equal versions (0x200)
+    # to replace a beta with the next build or the final installer.
+    Add-InstallerRow Upgrade 'UpgradeCode,VersionMax,Attributes,ActionProperty' @($upgrade,$version,513,'PREVIOUSVERSIONS')
     Add-InstallerRow Upgrade 'UpgradeCode,VersionMin,Attributes,ActionProperty' @($upgrade,$version,2,'NEWERVERSIONS')
     Add-InstallerTable LaunchCondition 'Condition CHAR(255) NOT NULL,Description CHAR(255) NOT NULL LOCALIZABLE' Condition
     Add-InstallerRow LaunchCondition 'Condition,Description' @('Installed OR NOT NEWERVERSIONS','A newer version is already installed.')
