@@ -2,6 +2,36 @@
 // transform, so convert the usable desktop area to editor units only once.
 static constexpr int scales[] = {75, 90, 100, 110, 125, 150, 175, 200};
 static int windowHeight(int width) { return roundToInt(width * (672. / 1200.)); }
+// Keep the exact dragged width, not the rounded percentage shown on the panel.
+// Only the explicit save action writes it. A smaller host can still fit the
+// editor to its own space without changing the preference for other windows.
+static File windowSizeFile() {
+#ifdef EMBER_PANEL_TEST
+    static TemporaryFile isolated(".xml");
+    return isolated.getFile();
+#else
+    return File::getSpecialLocation(File::userApplicationDataDirectory)
+        .getChildFile("Ember Stage/Window Size.xml");
+#endif
+}
+static int defaultWindowWidth() {
+    const auto file = windowSizeFile();
+    if (file.existsAsFile() && file.getSize() <= 4096) {
+        auto xml = XmlDocument::parse(file);
+        if (xml && xml->hasTagName("EmberWindow")) {
+            const int width = xml->getIntAttribute("width");
+            if (width >= 840 && width <= 2400 && xml->getStringAttribute("width") == String(width))
+                return width;
+        }
+    }
+    return 1200;
+}
+bool saveWindowSize() const {
+    const auto file = windowSizeFile();
+    XmlElement xml("EmberWindow");
+    xml.setAttribute("width", jlimit(840, 2400, getWidth()));
+    return file.getParentDirectory().createDirectory().wasOk() && xml.writeTo(file);
+}
 static int fitWindowWidth(Rectangle<float> space) {
     return jlimit(1, 2400, (int)std::floor(jmin(space.getWidth(), space.getHeight() * (1200.f / 672))));
 }

@@ -24,10 +24,30 @@
     step(13);
     if (!ui.settingsReset || !escape() || ui.settingsReset || p.globalTranspose != -1 || p.fineTune != 1)
         return 503;
-    editor->setSize(1044, 585);
+    editor->setSize(1045, 585);
+    if (ui.defaultWindowWidth() != 1200)
+        return 876;
+    press(ui.settingsDefaultButton().getCentre());
+    if (ui.flashTop != "Default window size saved" || OutputSettings::defaultsFile().existsAsFile())
+        return 877;
     step(0);
     if (editor->getWidth() != 1080)
         return 504;
+    {
+        auto another = std::make_unique<Piano>();
+        std::unique_ptr<AudioProcessorEditor> window(another->createEditor());
+        if (window->getWidth() != 1045 || window->getHeight() != 585)
+            return 878;
+        static_cast<Face *>(window.get())->applyWindowSpace({0, 0, 950, 600});
+        if (window->getWidth() != 950 || ui.defaultWindowWidth() != 1045)
+            return 879;
+        press(ui.settingsDefaultButton().getCentre());
+        if (window->getWidth() != 950 || ui.defaultWindowWidth() != 1080)
+            return 880;
+    }
+    if (!ui.windowSizeFile().deleteFile() || ui.defaultWindowWidth() != 1200)
+        return 881;
+    std::cout << "PASS: default window size, exact drag width, smaller display and independent open windows" << std::endl;
     step(0, -1);
     if (editor->getWidth() != 900)
         return 505;
@@ -141,7 +161,7 @@
     snapshot("Settings-output-buses");
     if (OutputSettings::defaultsFile().existsAsFile())
         return 870;
-    press(ui.outputDefaultButton().getCentre());
+    press(ui.settingsDefaultButton().getCentre());
     if (ui.flashTop != "Saved for new instances")
         return 871;
     p.getStateInformation(stored);
@@ -152,7 +172,7 @@
         if (fresh->output.gainDb != 7 || fresh->output.limiter || fresh->output.perProgram ||
             p.output.gainDb != 6 || !p.output.limiter)
             return 872;
-        press(ui.outputDefaultButton().getCentre());
+        press(ui.settingsDefaultButton().getCentre());
         OutputSettings later;
         later.loadDefaults();
         if (later.gainDb != 6 || !later.limiter || fresh->output.gainDb != 7 || fresh->output.limiter)

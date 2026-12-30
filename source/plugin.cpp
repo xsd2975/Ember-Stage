@@ -1105,7 +1105,8 @@ class Face final : public AudioProcessorEditor, private Timer, public FileDragAn
         setResizable(true, false);
         setResizeLimits(840, 470, 2400, 1344);
         getConstrainer()->setFixedAspectRatio(1200. / 672.);
-        setSize(1200, 672);
+        const int width = defaultWindowWidth();
+        setSize(width, windowHeight(width));
         startTimerHz(30);
     }
     ~Face() override {
