@@ -265,24 +265,35 @@ SettingsPage settingsPage() {
         velocityPage(page);
     } else {
         const bool local = p.output.perProgram;
-        titles[0] = local ? "Program buses" : "Audio outputs";
+        const bool quad = p.getTotalNumOutputChannels() == 4;
+        titles[0] = quad ? "Audio outputs    /    1-2 + 3-4" : "Audio outputs    /    Stereo";
         titles[1] = "Routing";
-        adjust(0, "Routing mode", local ? "Per Program" : "Global", [this](int d) { p.output.perProgram = d > 0; });
+        adjust(0, "Output gain", sign(p.output.gainDb) + " dB", [this](int d) {
+            constexpr int range = OutputSettings::gainRangeDb;
+            const int db = p.output.gainDb;
+            p.output.gainDb = jlimit(-range, range, db + d);
+            if (p.output.gainDb != db)
+                p.updateHostDisplay(AudioProcessorListener::ChangeDetails{}.withNonParameterStateChanged(true));
+        });
+        toggle(1, "Limiter", p.output.limiter, [this](int) {
+            p.output.limiter = !p.output.limiter;
+            p.updateHostDisplay(AudioProcessorListener::ChangeDetails{}.withNonParameterStateChanged(true));
+        });
+        adjust(2, "Routing mode", local ? "Per Program" : "Global", [this](int d) { p.output.perProgram = d > 0; });
         if (local)
             for (int i = 0; i < 4; ++i)
-                adjust(i + 1, outBus[i], outChannels[p.output.buses[i].load()], [this, i](int d) {
+                adjust(i + 3, outBus[i], outChannels[p.output.buses[i].load()], [this, i](int d) {
                     auto &v = p.output.buses[i];
                     v = jlimit(0, 6, v.load() + d);
                 });
-        rows[6] = {Setting::text, "Host outputs", p.getTotalNumOutputChannels() == 4 ? "1-2 + 3-4" : "Stereo"};
         if (!local || ready)
             for (int i = 0; i < 7; ++i) {
                 int part = outOrder[i];
                 adjust(7 + i, outNames[part], outputName(part, local), [this, part](int d) { changeRoute(part, d); });
             }
         hint = local && !ready ? "Waiting for the Program to load."
-               : p.getTotalNumOutputChannels() == 4 ? "Outputs 3-4 are active."
-                                                    : "Stereo host. Channels 3-4 are folded into 1-2.";
+               : quad ? "Outputs 3-4 are active." : "Stereo host. Channels 3-4 are folded into 1-2.";
+        hint += p.output.limiter ? "    Shift adjusts gain in 6 dB steps." : "    Limiter off. Peaks can exceed 0 dBFS.";
     }
     return page;
 }
@@ -344,7 +355,8 @@ void settingsInput(Point<float> a, int wheel, bool coarse = false) {
         recorded = false;
         const bool range = (settingsTab == velocityTab && i >= 7 && i <= 9) ||
                            (settingsTab == mappingTab && (i == 9 || i == 10));
-        r.change((coarse && range ? 10 : 1) * (wheel ? wheel : a.x < box.getCentreX() ? -1 : 1));
+        const int step = settingsTab == outputTab && i == 0 ? 6 : range ? 10 : 1;
+        r.change((coarse ? step : 1) * (wheel ? wheel : a.x < box.getCentreX() ? -1 : 1));
         if (pending)
             commitPatch();
         repaint();
@@ -449,8 +461,9 @@ void paintSettings(Graphics &g) {
             for (int side : {0, 1}) {
                 auto half = b.withWidth(120).translated(120.f * side, 0);
                 auto key = b.withWidth(38).translated(202.f * side, 0);
-                const bool disabled = settingsTab == systemTab && i == 0 &&
-                                      (side ? getWidth() + 1 >= maxWindowWidth() : getWidth() <= 900);
+                const bool disabled = i == 0 &&
+                    ((settingsTab == systemTab && (side ? getWidth() + 1 >= maxWindowWidth() : getWidth() <= 900)) ||
+                     (settingsTab == outputTab && p.output.gainDb == (side ? 1 : -1) * OutputSettings::gainRangeDb));
                 ink(disabled ? 0xff23282d : hot(half) ? 0xff4d555f : 0xff343940);
                 g.fillRoundedRectangle(key, 4);
                 auto c = key.getCentre();

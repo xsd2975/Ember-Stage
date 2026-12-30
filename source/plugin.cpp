@@ -589,6 +589,7 @@ public:
     AudioParameterFloat *knobs[6]{};
 #include "program_automation.h"
     OutputSettings output;
+    OutputStage outputStage;
     // The standalone player negotiates one main output bus against the
     // number of active device channels. Its selector uses the default size.
     static BusesProperties ioLayout(bool standalone) {
@@ -747,6 +748,7 @@ public:
         reset();
     }
     void reset() override {
+        outputStage.reset(rate);
         if (artist)
             em_program_event(artist, 176, 120, 0);
         for (auto &c : morph)
@@ -883,19 +885,12 @@ public:
             }
         midi.clear();
         midi.addEvents(outgoing, 0, n, 0);
-        // Soft knee above -0.92 dBFS, leaving normal single-layer levels unchanged.
-        auto limit = [](float x) {
-            float over = std::abs(x) - .9f;
-            return over <= 0.f ? x : std::copysign(.9f + over / (1.f + 10.f * over), x);
-        };
+        outputStage.process(buffer, quad ? 4 : 2, output);
         for (int c = 0; c < buffer.getNumChannels(); ++c) {
             if (c >= (quad ? 4 : 2)) {
                 buffer.clear(c, 0, n);
                 continue;
             }
-            float *x = buffer.getWritePointer(c);
-            for (int i = 0; i < n; ++i)
-                x[i] = limit(x[i]);
             if (c < 2 && (metering || view.load(std::memory_order_relaxed) == studioView)) {
                 const float peak = buffer.getMagnitude(c, 0, n);
                 if (peak > studioPeak[c].load(std::memory_order_relaxed))

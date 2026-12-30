@@ -130,14 +130,23 @@
         return 512;
     click(902, 125);
     step(0);
+    ui.settingsInput(ui.settingsControl(0).getCentre(), 1, true);
+    step(1);
+    if (p.output.gainDb != 7 || p.output.limiter || !ui.settingsPage().hint.contains("0 dBFS"))
+        return 860;
+    step(2);
     step(7);
     if (ui.settingsTab != Face::outputTab || !p.output.perProgram || !waitEdit() || ui.edit.outputs[0] != 1)
         return 513;
+    snapshot("Settings-output-buses");
     p.getStateInformation(stored);
+    step(1);
+    step(0, -1);
     if (!escape() || ui.view != 1)
         return 514;
     p.setStateInformation(stored.getData(), (int)stored.getSize());
-    if (!waitEdit() || p.view != Face::settingsView || p.globalTranspose != -1 || ui.edit.outputs[0] != 1)
+    if (!waitEdit() || p.view != Face::settingsView || p.globalTranspose != -1 || ui.edit.outputs[0] != 1 ||
+        p.output.gainDb != 7 || p.output.limiter)
         return 515;
     ui.timerCallback();
     if (ui.view != Face::settingsView)
@@ -146,7 +155,7 @@
     if (ui.view != 0)
         return 517;
     p.setStateInformation(original.getData(), (int)original.getSize());
-    if (!waitEdit())
+    if (!waitEdit() || p.output.gainDb != 0 || !p.output.limiter)
         return 518;
     selectView(before);
     std::cout << "PASS: Settings views, rear jacks, scaling, controls, Program edits and host recall" << std::endl;

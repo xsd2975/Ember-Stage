@@ -1,3 +1,57 @@
+{
+    OutputSettings settings;
+    OutputStage stage;
+    stage.reset(48000);
+    AudioBuffer<float> audio(4, 120);
+    auto feed = [&](float value) {
+        for (int c = 0; c < 4; ++c)
+            FloatVectorOperations::fill(audio.getWritePointer(c), c % 2 ? -value : value, 120);
+        stage.process(audio, 4, settings);
+    };
+    auto check = [&](int i, float expected) {
+        for (int c = 0; c < 4; ++c)
+            if (!(std::abs(audio.getSample(c, i) - (c % 2 ? -expected : expected)) < .0001f))
+                return false;
+        return true;
+    };
+    feed(1.f);
+    if (!check(0, .95f))
+        return 861;
+    settings.limiter = false;
+    feed(1.f);
+    if (!check(119, .975f))
+        return 862;
+    feed(1.f);
+    if (!check(119, 1.f))
+        return 863;
+    settings.gainDb = 20;
+    for (int k = 1; k <= 6; ++k) {
+        feed(.2f);
+        if (!check(119, .2f * std::pow(10.f, k / 6.f)))
+            return 864;
+    }
+    settings.limiter = true;
+    feed(.2f);
+    feed(.2f);
+    if (!check(119, .9f + 1.1f / 12.f))
+        return 865;
+    XmlElement xml("Ember");
+    xml.setAttribute("outputGainDb", -99);
+    settings.restore(xml);
+    stage.reset(48000);
+    feed(1.f);
+    if (settings.gainDb != -24 || !settings.limiter || !check(0, .063095734f))
+        return 866;
+    xml.setAttribute("outputGainDb", 99);
+    settings.restore(xml);
+    if (settings.gainDb != 24)
+        return 867;
+    settings.limiter = false;
+    settings.restore(XmlElement("Ember"));
+    if (settings.gainDb != 0 || !settings.limiter)
+        return 868;
+    std::cout << "PASS: output gain, limiter knee, bypass, quad ramps and legacy defaults" << std::endl;
+}
 // Main + auxiliary stereo, routing persistence, a held old Program and the
 // one-bus standalone device configuration. Detached UI, no hardware I/O.
 {
@@ -116,6 +170,8 @@
     auto saved = p.captureProgram();
     MemoryBlock host;
     p.getStateInformation(host);
+    o.gainDb = 6;
+    o.limiter = false;
     // Current sound is on output 3. A new Init uses the main pair; do
     // not move the old key to 1-2 between load completion and release.
     if (!p.openArtist(init).wasOk() || !waitEdit() || mask(run(-1, false)) != 4 || mask(run(65, false)) != 7)
@@ -123,6 +179,8 @@
     p.reset();
     if (!p.recallProgram(saved).wasOk() || !waitEdit() || mask(run(60)) != 4)
         return 261;
+    if (o.gainDb != 6 || o.limiter)
+        return 869;
     o.perProgram = false;
     if (mask(run(60)) != 15)
         return 262;
