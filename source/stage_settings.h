@@ -29,6 +29,7 @@ void openSettings(int tab) {
 using SBox = Rectangle<float>;
 static SBox settingsTabBox(int i) { return {28.f + i * 109, 176, 109, 48}; }
 static SBox settingsPanic() { return {1026, 183, 138, 32}; }
+static SBox outputDefaultButton() { return {425, 236, 149, 28}; }
 static SBox settingsRow(int i) { return {36.f + (i / 7) * 590, 269.f + i % 7 * 45, 538, 36}; }
 static SBox settingsControl(int i) { return settingsRow(i).withTrimmedLeft(298).reduced(0, 2); }
 struct RearPort {
@@ -294,12 +295,15 @@ SettingsPage settingsPage() {
         hint = local && !ready ? "Waiting for the Program to load."
                : quad ? "Outputs 3-4 are active." : "Stereo host. Channels 3-4 are folded into 1-2.";
         hint += p.output.limiter ? "    Shift adjusts gain in 6 dB steps." : "    Limiter off. Peaks can exceed 0 dBFS.";
+        if (outputDefaultButton().contains(settingsPointer))
+            hint = "Save only Output gain and Limiter for new instances. Existing projects keep their settings.";
     }
     return page;
 }
 
 void settingsHover(Point<float> a) {
     settingsPointer = a;
+    const bool overDefaults = settingsTab == outputTab && outputDefaultButton().contains(a);
     bool hot = toolbarAt(a) >= 0 || settingsPanic().contains(a) || (settingsTab == velocityTab && velocityBox().expanded(9).contains(a));
     for (auto port : ports)
         hot |= port.bounds().contains(a);
@@ -312,7 +316,7 @@ void settingsHover(Point<float> a) {
             hot |= r.change && (r.kind == Setting::select ? settingsRow(i) : settingsControl(i)).contains(a);
         }
     }
-    setMouseCursor(hot ? MouseCursor::PointingHandCursor : MouseCursor::NormalCursor);
+    setMouseCursor(hot || overDefaults ? MouseCursor::PointingHandCursor : MouseCursor::NormalCursor);
     repaint();
 }
 void mouseExit(const MouseEvent &) override {
@@ -337,6 +341,12 @@ void settingsInput(Point<float> a, int wheel, bool coarse = false) {
                 return openSettings(port.tab);
             }
         if (settingsTab == velocityTab && velocityBox().expanded(9).contains(a)) return startVelocity(a);
+        if (settingsTab == outputTab && outputDefaultButton().contains(a)) {
+            if (!p.output.saveAsDefault())
+                return flash("Output", "Could not save defaults. Check write access to the settings folder.");
+            return flash("Saved for new instances", String(p.output.gainDb.load()) + " dB, Limiter " +
+                         (p.output.limiter ? "On" : "Off"));
+        }
         if (settingsPanic().contains(a)) {
             p.panic = true;
             settingsReset = false;
@@ -427,6 +437,8 @@ void paintSettings(Graphics &g) {
     button(settingsPanic(), "All notes off");
     for (int col = 0; col < 2; ++col)
         heading(settingsRow(col * 7).translated(0, -37), page.heading[col]);
+    if (settingsTab == outputTab)
+        button(outputDefaultButton(), "Save as Default");
     for (int i = 0; i < 14; ++i) {
         auto &r = page.rows[i];
         auto row = settingsRow(i), b = settingsControl(i);

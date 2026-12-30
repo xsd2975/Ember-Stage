@@ -601,6 +601,7 @@ public:
     }
     explicit Piano(bool standalone = JUCEApplicationBase::isStandaloneApp()) : AudioProcessor(ioLayout(standalone)) {
         resetSound();
+        output.loadDefaults();
         if (standalone)
             getBus(false, 0)->setCurrentLayout(AudioChannelSet::stereo());
         openArtist(initProgram());

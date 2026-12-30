@@ -15,6 +15,7 @@ This is an independent project inspired by the Nord Stage 4. It is not affiliate
 - **Stage 88** shows the instrument and keyboard zones. [**Panel**](docs/panel.png) gives a closer view of the controls. [**Studio**](docs/studio.png) groups the selected layer, its sound source and its effects on one screen.
 - Combine layers, switch between two scenes, split the keyboard into four zones and assign MIDI controllers or Morph ranges.
 - **Settings → Output** adjusts the final gain on all outputs from −24 to +24 dB. Click or scroll for 1 dB steps, or hold Shift for 6 dB. Gain defaults to 0 dB with the soft limiter on. With **Limiter** off, peaks can exceed 0 dBFS. Both settings follow the host project and stay in place when you change Programs.
+- Click **Save as Default** on the Output page to use the current gain and limiter settings for new instances on this Windows account. Routing, open instances and saved projects are unaffected. To restore factory defaults, set gain to 0 dB, turn the limiter on and save again.
 - Start with the synthetic Drawbar Tine and Pad instruments. The build needs no Nord hardware or library. Optional content affects the sound, particularly sample playback and wavetable selection.
 - The Windows installer lets you select VST3, standalone and optional sounds in one window. [Ember Library](packaging/GettingStarted.txt) also works after setup.
 

@@ -139,9 +139,34 @@
     if (ui.settingsTab != Face::outputTab || !p.output.perProgram || !waitEdit() || ui.edit.outputs[0] != 1)
         return 513;
     snapshot("Settings-output-buses");
+    if (OutputSettings::defaultsFile().existsAsFile())
+        return 870;
+    press(ui.outputDefaultButton().getCentre());
+    if (ui.flashTop != "Saved for new instances")
+        return 871;
     p.getStateInformation(stored);
     step(1);
     step(0, -1);
+    {
+        auto fresh = std::make_unique<Piano>();
+        if (fresh->output.gainDb != 7 || fresh->output.limiter || fresh->output.perProgram ||
+            p.output.gainDb != 6 || !p.output.limiter)
+            return 872;
+        press(ui.outputDefaultButton().getCentre());
+        OutputSettings later;
+        later.loadDefaults();
+        if (later.gainDb != 6 || !later.limiter || fresh->output.gainDb != 7 || fresh->output.limiter)
+            return 873;
+        auto legacy = AudioProcessor::getXmlFromBinary(original.getData(), (int)original.getSize());
+        legacy->removeAttribute("outputGainDb");
+        legacy->removeAttribute("outputLimiter");
+        MemoryBlock oldHost;
+        AudioProcessor::copyXmlToBinary(*legacy, oldHost);
+        fresh->setStateInformation(oldHost.getData(), (int)oldHost.getSize());
+        if (fresh->output.gainDb != 0 || !fresh->output.limiter)
+            return 874;
+    }
+    std::cout << "PASS: explicit output defaults, independent instances, routing isolation and legacy recall" << std::endl;
     if (!escape() || ui.view != 1)
         return 514;
     p.setStateInformation(stored.getData(), (int)stored.getSize());
@@ -157,6 +182,8 @@
     p.setStateInformation(original.getData(), (int)original.getSize());
     if (!waitEdit() || p.output.gainDb != 0 || !p.output.limiter)
         return 518;
+    if (!OutputSettings::defaultsFile().deleteFile())
+        return 875;
     selectView(before);
     std::cout << "PASS: Settings views, rear jacks, scaling, controls, Program edits and host recall" << std::endl;
 }

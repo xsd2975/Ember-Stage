@@ -28,9 +28,44 @@ struct OutputSettings {
         }
         return out;
     }
-    void save(XmlElement &xml) const {
+    // User defaults apply only at construction. Restoring a project always
+    // takes precedence, including the factory values for older projects.
+    static File defaultsFile() {
+#ifdef EMBER_PANEL_TEST
+        static TemporaryFile isolated(".xml");
+        return isolated.getFile();
+#else
+        return File::getSpecialLocation(File::userApplicationDataDirectory)
+            .getChildFile("Ember Stage/Output Defaults.xml");
+#endif
+    }
+    void saveLevel(XmlElement &xml) const {
         xml.setAttribute("outputGainDb", gainDb.load());
         xml.setAttribute("outputLimiter", limiter.load());
+    }
+    bool saveAsDefault() const {
+        XmlElement xml("EmberOutputDefaults");
+        saveLevel(xml);
+        const auto file = defaultsFile();
+        return file.getParentDirectory().createDirectory().wasOk() && xml.writeTo(file);
+    }
+    void loadDefaults() {
+        const auto file = defaultsFile();
+        if (!file.existsAsFile() || file.getSize() > 4096)
+            return;
+        auto xml = XmlDocument::parse(file);
+        if (!xml || !xml->hasTagName("EmberOutputDefaults"))
+            return;
+        const int db = xml->getIntAttribute("outputGainDb");
+        const auto enabled = xml->getStringAttribute("outputLimiter");
+        if (db < -gainRangeDb || db > gainRangeDb || xml->getStringAttribute("outputGainDb") != String(db) ||
+            (enabled != "0" && enabled != "1"))
+            return;
+        gainDb = db;
+        limiter = enabled == "1";
+    }
+    void save(XmlElement &xml) const {
+        saveLevel(xml);
         xml.setAttribute("outputPerProgram", perProgram.load());
         for (int i = 0; i < 7; i++)
             xml.setAttribute("globalOut" + String(i), global[i].load());
