@@ -156,10 +156,51 @@
     ui.flashTop.clear();
     snapshot("Mapping");
     ui.openSettings(Face::velocityTab);
-    press(ui.velocityBox().getCentre().translated(0, -29));
+    auto curvePoint = [&](int x, int y) { return ui.velocityPos((float)x, (float)y); };
+    auto addPoint = [&](Point<float> pos) {
+        press(pos);
+        press(pos);
+        editor->mouseDoubleClick(mouse(pos.x, pos.y));
+    };
+    auto movePoint = [&](Point<float> from, Point<float> to) {
+        editor->mouseDown(mouse(from.x, from.y));
+        editor->mouseDrag(mouse(to.x, to.y));
+        editor->mouseUp(mouse(to.x, to.y));
+    };
+    movePoint(curvePoint(64, 64), curvePoint(64, 84));
+    if (ui.velocityCurve().map(64) != 84 || p.velocityInput(64) != 84)
+        return 882;
+    popup(curvePoint(64, 84));
+    if (ui.velocityCurve().map(64) != 64)
+        return 883;
+    addPoint(curvePoint(50, 71));
+    movePoint(curvePoint(50, 71), curvePoint(64, 80));
     auto m = ui.velocityCurve();
-    if (m.point[2] <= 64 || m.point[2] >= 96)
+    if (m.nodes.size() != 3 || m.nodes[1].x != 64 || m.nodes[1].y != 80)
         return 553;
+    addPoint(curvePoint(100, 110));
+    movePoint(curvePoint(100, 110), curvePoint(10, 12));
+    if (ui.velocityCurve().nodes[2].x != 65 || ui.velocityCurve().nodes[2].y != 80)
+        return 884;
+    popup(curvePoint(65, 80));
+    addPoint(curvePoint(64, 80));
+    if (ui.velocityCurve().nodes.size() != 2)
+        return 885;
+    XmlElement oldProfile("EmberControllers");
+    p.saveControllers(oldProfile);
+    oldProfile.setAttribute("version", 1);
+    const int oldValues[]{3, 48, 55, 109, 126};
+    for (int i = 0; i < 5; ++i)
+        oldProfile.setAttribute("v" + String(i), oldValues[i]);
+    if (!p.restoreControllers(&oldProfile))
+        return 886;
+    for (int i = 1; i < 5; ++i) {
+        int start = Piano::VelocityMap::anchors[i - 1], span = Piano::VelocityMap::anchors[i] - start;
+        for (int j = 0; j <= span; ++j)
+            if (p.velocityInput(start + j) != oldValues[i - 1] +
+                (j * (oldValues[i] - oldValues[i - 1]) + span / 2) / span)
+                return 887;
+    }
     m.fixed = 101;
     ui.writeVelocity(m);
     send(MidiMessage::noteOn(1, 60, (uint8)45));
@@ -174,6 +215,23 @@
     ui.fitVelocity();
     if (ui.velocityCurve().fixed || ui.velocityCurve().map(32) >= 32)
         return 556;
+    addPoint(curvePoint(64, 72));
+    auto fitted = ui.velocityCurve();
+    int mid = (fitted.nodes[1].x + 64) / 2;
+    auto handle = curvePoint(mid, fitted.map(mid));
+    movePoint(handle, handle.translated(0, 22));
+    auto bent = ui.velocityCurve();
+    if (bent.nodes.size() != 5 || bent.nodes[1].bend >= 0)
+        return 888;
+    for (int i = 1; i <= 127; ++i)
+        if (p.velocityInput(i) != bent.map(i) || bent.map(i) < bent.map(i - 1))
+            return 889;
+    ui.settingsPage().rows[11].change(1);
+    for (int i = 0; i < 120; ++i)
+        p.velocityInput(12 + (i * 23) % 51 + (i * 13) % 46);
+    ui.flashTop.clear();
+    ui.settingsHover({-1, -1});
+    std::cout << "PASS: velocity nodes, bends, deletion, legacy profile and 127 MIDI values" << std::endl;
     p.velocityInput(84);
     ui.timerCallback();
     snapshot("Velocity");
@@ -181,16 +239,20 @@
     p.saveControllers(profile);
     auto curve = p.velocityMap.load();
     p.getStateInformation(stored);
-    if (p.selectLive(0).failed() || !waitEdit() || p.velocityMap != curve || p.mappings->get(21).id != 183)
+    if (p.selectLive(0).failed() || !waitEdit() || p.velocityMap.load() != curve || p.mappings->get(21).id != 183)
         return 566;
     p.restoreControllers(nullptr);
     if (p.mappings->get(21).id || ui.velocityCurve().map(32) != 32)
         return 557;
     p.setStateInformation(stored.getData(), (int)stored.getSize());
-    if (!waitEdit() || !p.mappings->get(21).pickup || p.velocityMap != curve)
+    if (!waitEdit() || !p.mappings->get(21).pickup || p.velocityMap.load() != curve)
         return 558;
     if (!p.restoreControllers(&profile))
         return 559;
+    auto malformed = profile;
+    malformed.setAttribute("x1", 1);
+    if (p.restoreControllers(&malformed) || p.velocityMap.load() != curve)
+        return 890;
     profile.getFirstChildElement()->setAttribute("cc", 123);
     if (p.restoreControllers(&profile) || p.mappings->get(21).id != 183)
         return 560;

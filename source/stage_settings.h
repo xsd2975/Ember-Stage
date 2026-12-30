@@ -307,7 +307,13 @@ SettingsPage settingsPage() {
 void settingsHover(Point<float> a) {
     settingsPointer = a;
     const bool overDefaults = hasDefaultButton() && settingsDefaultButton().contains(a);
-    bool hot = toolbarAt(a) >= 0 || settingsPanic().contains(a) || (settingsTab == velocityTab && velocityBox().expanded(9).contains(a));
+    if (settingsTab == velocityTab && velocityBox().expanded(9).contains(a)) {
+        auto hit = velocityHit(velocityCurve(), a);
+        setMouseCursor(hit.index < 0 ? MouseCursor::CrosshairCursor :
+                       hit.bend ? MouseCursor::UpDownResizeCursor : MouseCursor::DraggingHandCursor);
+        return repaint();
+    }
+    bool hot = toolbarAt(a) >= 0 || settingsPanic().contains(a);
     for (auto port : ports)
         hot |= port.bounds().contains(a);
     for (int i = 0; i < (int)std::size(tabNames); ++i)
@@ -343,7 +349,6 @@ void settingsInput(Point<float> a, int wheel, bool coarse = false) {
                     jack = port.pedal;
                 return openSettings(port.tab);
             }
-        if (settingsTab == velocityTab && velocityBox().expanded(9).contains(a)) return startVelocity(a);
         if (hasDefaultButton() && settingsDefaultButton().contains(a)) {
             settingsReset = false;
             if (settingsTab == systemTab) {

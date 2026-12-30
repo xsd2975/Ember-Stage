@@ -1186,6 +1186,8 @@ class Face final : public AudioProcessorEditor, private Timer, public FileDragAn
             return;
         }
         if (view == settingsView) {
+            if (settingsTab == velocityTab && velocityBox().expanded(9).contains(a))
+                return startVelocity(a, e.mods);
             if (settingsTab == mappingTab && e.mods.isPopupMenu()) {
                 auto page = settingsPage();
                 for (int i=0;i<4;++i)
@@ -1247,7 +1249,7 @@ class Face final : public AudioProcessorEditor, private Timer, public FileDragAn
     void mouseDrag(const MouseEvent &e) override {
         if (contextId || learnId) return;
         if (view == settingsView) {
-            if (curveDrag >= 0 && settingsTab == velocityTab) dragVelocity(local(e));
+            if (curveDrag >= 0 && settingsTab == velocityTab) dragVelocity(local(e), e.mods.isShiftDown());
             return;
         }
         if (view == studioView) return studioDrag(local(e), e);
@@ -1284,7 +1286,11 @@ class Face final : public AudioProcessorEditor, private Timer, public FileDragAn
             studioHover(local(e));
             repaint();
         }
-        curveDrag = -1;
+        if (curveDrag >= 0) {
+            curveDrag = -1;
+            settingsPointer = local(e);
+            repaint();
+        }
         finishAutomation();
         endHardware();
         slider = -1;
@@ -1320,6 +1326,9 @@ class Face final : public AudioProcessorEditor, private Timer, public FileDragAn
         return false;
     }
     void mouseDoubleClick(const MouseEvent &e) override {
+        if (view == settingsView && settingsTab == velocityTab && !e.mods.isPopupMenu() &&
+            !contextId && !learnId && velocityBox().expanded(9).contains(local(e)))
+            return doubleVelocity(local(e));
         if (view == settingsView || e.mods.isPopupMenu() || contextId || learnId)
             return;
         if (view == studioView) return studioDouble(local(e));

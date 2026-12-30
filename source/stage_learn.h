@@ -632,31 +632,143 @@ void mappingPage(SettingsPage &page) {
 static SBox velocityBox() {
     return {73, 280, 481, 229};
 }
-VelocityMap velocityCurve() const {
-    return VelocityMap::unpack(p.velocityMap.load());
-}
-void writeVelocity(VelocityMap a) {
-    p.velocityMap = a.pack();
+VelocityMap velocityCurve() const { return p.velocityMap.load(); }
+void writeVelocity(const VelocityMap &a) {
+    p.velocityMap.store(a);
     p.updateHostDisplay(AudioProcessor::ChangeDetails().withNonParameterStateChanged(true));
     repaint();
 }
-void startVelocity(Point<float> a) {
-    auto box = velocityBox();
-    float v = (a.x - box.getX()) / box.getWidth() * 126 + 1;
-    curveDrag = 0;
-    for (int j = 1; j < 5; ++j)
-        if (std::abs(v - VelocityMap::anchors[j]) < std::abs(v - VelocityMap::anchors[curveDrag]))
-            curveDrag = j;
-    dragVelocity(a);
-}
-void dragVelocity(Point<float> a) {
+static Point<float> velocityPos(float x, float y) {
     auto b = velocityBox();
-    auto m = velocityCurve();
-    int i = curveDrag;
+    return {b.getX() + (x - 1) * b.getWidth() / 126, b.getBottom() - (y - 1) * b.getHeight() / 126};
+}
+static int velocityX(float x) {
+    auto b = velocityBox();
+    return jlimit(1, 127, 1 + roundToInt((x - b.getX()) * 126 / b.getWidth()));
+}
+struct VelocityHit {
+    int index = -1;
+    bool bend = false;
+};
+static VelocityHit velocityHit(const VelocityMap &m, Point<float> a) {
+    VelocityHit hit;
+    float nearest = 10;
+    for (int i = 0; i < (int)m.nodes.size(); ++i) {
+        const auto &n = m.nodes[i];
+        float d = a.getDistanceFrom(velocityPos(n.x, n.y));
+        if (d < nearest) {
+            hit = {i, false};
+            nearest = d;
+        }
+    }
+    if (hit.index >= 0)
+        return hit;
+    // Measure screen distance so even steep segments are easy to catch.
+    nearest = 8;
+    for (int i = 0; i + 1 < (int)m.nodes.size(); ++i) {
+        const auto &l = m.nodes[i], &r = m.nodes[i + 1];
+        auto from = velocityPos(l.x, l.y);
+        if (l.y == r.y || a.x < from.x - 8 || a.x > velocityPos(r.x, r.y).x + 8)
+            continue;
+        for (int x = l.x + 1; x <= r.x; ++x) {
+            auto to = velocityPos(x, m.value(x));
+            float d = a.getDistanceFrom(Line<float>(from, to).findNearestPointTo(a));
+            if (d < nearest) {
+                hit = {i, true};
+                nearest = d;
+            }
+            from = to;
+        }
+    }
+    return hit;
+}
+bool curveBend = false, curveFine = false;
+Point<float> curveOrigin;
+VelocityMap curveStart;
+void removeVelocityNode(VelocityMap &m, int i) {
+    if (i == 0 || i + 1 == (int)m.nodes.size())
+        m.nodes[i].y = m.nodes[i].x;
+    else {
+        m.nodes.erase(m.nodes.begin() + i);
+        m.nodes[i - 1].bend = 0;
+    }
     m.fixed = 0;
-    m.point[i] = jlimit(i ? m.point[i - 1] : 1, i < 4 ? m.point[i + 1] : 127,
-                        1 + roundToInt((b.getBottom() - a.y) * 126 / b.getHeight()));
     writeVelocity(m);
+}
+void doubleVelocity(Point<float> a) {
+    auto m = velocityCurve();
+    auto hit = velocityHit(m, a);
+    if (hit.index >= 0 && !hit.bend)
+        return removeVelocityNode(m, hit.index);
+    int x = velocityX(a.x), i = m.segment((float)x);
+    auto &l = m.nodes[i];
+    const auto &r = m.nodes[i + 1];
+    if (x <= l.x || x >= r.x)
+        return flash("VELOCITY", "Drag the existing point or choose another input.");
+    if ((int)m.nodes.size() >= VelocityMap::maxNodes)
+        return flash("VELOCITY", "16 points. Remove a point before adding another.");
+    auto b = velocityBox();
+    int y = jlimit(l.y, r.y, 1 + roundToInt((b.getBottom() - a.y) * 126 / b.getHeight()));
+    // Split the rational segment so placing a node on it preserves its shape.
+    const float k = .009f * l.bend, ratio = (1 + k) / (1 - k);
+    const float left = 1 + (ratio - 1) * (x - l.x) / (r.x - l.x);
+    auto bend = [](float z) { return jlimit(-100, 100, roundToInt((z - 1) / (z + 1) / .009f)); };
+    l.bend = bend(left);
+    m.nodes.insert(m.nodes.begin() + i + 1, {x, y, bend(ratio / left)});
+    m.fixed = 0;
+    writeVelocity(m);
+}
+void startVelocity(Point<float> a, ModifierKeys mods) {
+    flashTop.clear();
+    settingsPointer = a;
+    auto m = velocityCurve();
+    auto hit = velocityHit(m, a);
+    if (hit.index < 0)
+        return repaint();
+    if (mods.isPopupMenu()) {
+        if (!hit.bend)
+            return removeVelocityNode(m, hit.index);
+        m.nodes[hit.index].bend = 0;
+        m.fixed = 0;
+        return writeVelocity(m);
+    }
+    curveDrag = hit.index;
+    curveBend = hit.bend;
+    curveFine = mods.isShiftDown();
+    curveStart = m;
+    curveOrigin = a;
+    repaint();
+}
+void dragVelocity(Point<float> a, bool fine) {
+    settingsPointer = a;
+    auto m = velocityCurve();
+    const int i = curveDrag, last = (int)m.nodes.size() - 1;
+    if (curveStart.nodes.size() != m.nodes.size() || i < 0 || i > last || (curveBend && i == last)) {
+        curveDrag = -1;
+        return;
+    }
+    if (fine != curveFine) {
+        curveFine = fine;
+        curveStart = m;
+        curveOrigin = a;
+    }
+    auto delta = (a - curveOrigin) * (fine ? .2f : 1.f);
+    auto b = velocityBox();
+    auto &n = m.nodes[i];
+    const auto &start = curveStart.nodes[i];
+    if (curveBend) {
+        float height = (m.nodes[i + 1].y - n.y) * b.getHeight() / 126;
+        n.bend = jlimit(-100, 100, start.bend - roundToInt(delta.y * 100 / jmax(36.f, height * .45f)));
+    } else {
+        if (i && i < last)
+            n.x = jlimit(m.nodes[i - 1].x + 1, m.nodes[i + 1].x - 1,
+                         start.x + roundToInt(delta.x * 126 / b.getWidth()));
+        n.y = jlimit(i ? m.nodes[i - 1].y : 1, i < last ? m.nodes[i + 1].y : 127,
+                     start.y - roundToInt(delta.y * 126 / b.getHeight()));
+    }
+    m.fixed = 0;
+    if (m != velocityCurve())
+        writeVelocity(m);
 }
 void fitVelocity() {
     unsigned total = 0, histogram[128]{};
@@ -677,8 +789,10 @@ void fitVelocity() {
     if (hi - lo < 12)
         return flash("CALIBRATE", "Play a wider dynamic range");
     VelocityMap a;
-    for (int i = 0; i < 5; ++i)
-        a.point[i] = jlimit(1, 127, 1 + roundToInt((VelocityMap::anchors[i] - lo) * 126.f / (hi - lo)));
+    if (lo > 1)
+        a.nodes.insert(a.nodes.end() - 1, {lo, 1});
+    if (hi < 127)
+        a.nodes.insert(a.nodes.end() - 1, {hi, 127});
     writeVelocity(a);
     flash("CALIBRATED", String(lo) + " - " + String(hi) + "   /   " + String(total) + " notes");
 }
@@ -708,14 +822,21 @@ void velocityPage(SettingsPage &page) {
              }};
     r[12] = {Setting::action, "Use played range", "Auto fit", [this](int) { fitVelocity(); }};
     r[13] = {Setting::action, "Controller profile", "MIDI Mapping", [this](int) { openSettings(mappingTab); }};
-    page.hint =
-        "Drag the five points vertically. Clear history, play soft and loud notes, then choose Auto fit.";
+    page.hint = "Double-click to add or remove a point. Drag a line to bend it. Shift for fine control.";
+    if (velocityBox().expanded(9).contains(settingsPointer)) {
+        auto hit = velocityHit(m, settingsPointer);
+        if (hit.index >= 0)
+            page.hint = hit.bend ? "Drag up or down to bend. Right-click to straighten. Shift for fine control."
+                : hit.index == 0 || hit.index + 1 == (int)m.nodes.size()
+                    ? "Drag vertically. Double-click or right-click to reset this endpoint."
+                    : "Drag to change input and output. Shift for fine control. Double-click or right-click to remove.";
+    }
 }
 void paintVelocity(Graphics &g) {
     auto b = velocityBox();
     auto m = velocityCurve();
-    auto x = [b](int v) { return b.getX() + (v - 1) * b.getWidth() / 126; };
-    auto y = [b](int v) { return b.getBottom() - (v - 1) * b.getHeight() / 126; };
+    auto x = [](float v) { return velocityPos(v, 1).x; };
+    auto y = [](float v) { return velocityPos(1, v).y; };
     g.setColour(Colour(0xff11161b));
     g.fillRoundedRectangle(b.expanded(9), 6);
     for (int v : VelocityMap::anchors) {
@@ -737,19 +858,79 @@ void paintVelocity(Graphics &g) {
             g.fillRect(x(i) - 1.4f, b.getBottom() - 80.f * hist[i] / peak, 2.8f, 80.f * hist[i] / peak);
     g.setColour(Colour(0xff727f87));
     g.drawLine(x(1), y(1), x(127), y(127), 1);
-    Path path;
-    for (int i = 1; i <= 127; ++i) {
-        if (i == 1)
-            path.startNewSubPath(x(i), y(m.map(i)));
-        else
-            path.lineTo(x(i), y(m.map(i)));
+    auto hit = curveDrag >= 0 ? VelocityHit{curveDrag, curveBend} : velocityHit(m, settingsPointer);
+    const int count = (int)m.nodes.size();
+    if (hit.index >= count - (hit.bend ? 1 : 0))
+        hit = {};
+    const bool hover = curveDrag >= 0 || b.expanded(9).contains(settingsPointer);
+    const bool limited = m.fixed || m.floor > 1 || m.ceiling < 127;
+    Path raw, path;
+    for (int k = 0; k <= 504; ++k) {
+        float v = 1 + k * .25f, value = m.value(v);
+        float out = m.fixed ? (float)m.fixed : jlimit((float)m.floor, (float)m.ceiling, value);
+        if (!k) {
+            raw.startNewSubPath(x(v), y(value));
+            path.startNewSubPath(x(v), y(out));
+        } else {
+            raw.lineTo(x(v), y(value));
+            path.lineTo(x(v), y(out));
+        }
+    }
+    auto fill = path;
+    fill.lineTo(b.getBottomRight());
+    fill.lineTo(b.getBottomLeft());
+    fill.closeSubPath();
+    g.setGradientFill(ColourGradient(Colour(0x30ff845e), 0, b.getY(), Colour(0x04ff845e), 0, b.getBottom(), false));
+    g.fillPath(fill);
+    if (limited) {
+        g.setColour(Colour(0xff89939c));
+        g.strokePath(raw, PathStrokeType(1.4f));
     }
     g.setColour(Colour(0xffff8665));
     g.strokePath(path, PathStrokeType(2.4f));
-    for (int i = 0; i < 5; ++i) {
-        int key = VelocityMap::anchors[i];
-        g.setColour(Colour(0xffedf4fa));
-        g.fillEllipse(x(key) - 5, y(m.point[i]) - 5, 10, 10);
+    String status = String(count) + " points";
+    if (hover) {
+        int input = velocityX(settingsPointer.x);
+        float vx = input, vy = m.map(input);
+        if (hit.index >= 0) {
+            const auto &n = m.nodes[hit.index];
+            vx = hit.bend ? .5f * (n.x + m.nodes[hit.index + 1].x) : (float)n.x;
+            vy = m.value(vx);
+            status = hit.bend ? String("BEND   ") + (n.bend > 0 ? "+" : "") + String(n.bend) + "%"
+                              : "IN   " + String(n.x) + "     OUT   " + String(n.y);
+        } else {
+            status = "IN   " + String(input) + "     OUT   " + String(m.map(input));
+        }
+        g.setColour(Colour(0x88dce9ee));
+        g.drawLine(b.getX(), y(vy), x(vx), y(vy));
+        g.drawLine(x(vx), y(vy), x(vx), b.getBottom());
+        if (hit.index < 0)
+            g.fillEllipse(x(vx) - 3, y(vy) - 3, 6, 6);
+    }
+    label(g, {350, 236, 207, 28}, status, 15, hover ? 0xffffb39d : grey, Justification::centredRight);
+    for (int i = 0; i < count; ++i) {
+        const auto &n = m.nodes[i];
+        auto dot = [&](float vx, float vy, bool bend) {
+            bool active = hit.index == i && hit.bend == bend;
+            float radius = (bend ? 3.6f : 5.f) + (active ? 1.5f : 0.f);
+            SBox disc(x(vx) - radius, y(vy) - radius, 2 * radius, 2 * radius);
+            if (active) {
+                g.setColour(Colour(0x37ff9674));
+                g.fillEllipse(disc.expanded(5));
+            }
+            g.setColour(Colour(0xff11161b));
+            g.fillEllipse(disc.expanded(1));
+            g.setColour(Colour(active || bend ? 0xffff9a7a : 0xffedf4fa));
+            if (bend)
+                g.drawEllipse(disc, 1.8f);
+            else
+                g.fillEllipse(disc);
+        };
+        dot(n.x, n.y, false);
+        if (i + 1 < count && m.nodes[i + 1].x - n.x >= 6 && m.nodes[i + 1].y != n.y) {
+            float mid = (n.x + m.nodes[i + 1].x) * .5f;
+            dot(mid, m.value(mid), true);
+        }
     }
     int last = p.lastStrike, in = last >> 8, out = last & 127;
     if (in && total) {

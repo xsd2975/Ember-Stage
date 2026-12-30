@@ -377,55 +377,78 @@ template <class Apply> bool mappedCC(int ch, int cc, int raw, Apply apply) {
     return true;
 }
 
-// One atomic snapshot per note. Zero-velocity Note On and Note Off bypass it.
 struct VelocityMap {
-    int point[5] = {1, 32, 64, 96, 127};
+    struct Node {
+        int x, y, bend = 0; // Curvature of the segment to the right.
+        bool operator==(const Node &) const = default;
+    };
+    static constexpr int maxNodes = 16;
+    std::vector<Node> nodes{{1, 1}, {127, 127}};
     int floor = 1, ceiling = 127, fixed = 0;
     static constexpr int anchors[] = {1, 32, 64, 96, 127};
-    uint64 pack() const {
-        uint64 x = floor | (ceiling << 7) | (fixed << 14);
-        for (int i = 0; i < 5; ++i)
-            x |= uint64(point[i]) << (21 + 7 * i);
-        return x;
+    bool operator==(const VelocityMap &) const = default;
+    int segment(float v) const {
+        int i = 0;
+        while (i + 2 < (int)nodes.size() && v > nodes[i + 1].x)
+            ++i;
+        return i;
     }
-    static VelocityMap unpack(uint64 x) {
-        VelocityMap a;
-        a.floor = x & 127;
-        a.ceiling = (x >> 7) & 127;
-        a.fixed = (x >> 14) & 127;
-        for (int i = 0; i < 5; ++i)
-            a.point[i] = (x >> (21 + 7 * i)) & 127;
-        return a;
+    // A monotone rational curve. At the midpoint, bend moves the handle
+    // up or down by at most 45% of the segment's height.
+    float value(float v) const {
+        const int i = segment(v);
+        const auto &a = nodes[i], &b = nodes[i + 1];
+        const float t = (v - a.x) / (b.x - a.x), k = a.bend * .009f;
+        return a.y + (b.y - a.y) * (t * (1 + k) / (1 + k * (2 * t - 1)));
     }
     int map(int v) const {
         if (!v || fixed)
             return v ? fixed : 0;
-        int i = 1;
-        while (i < 4 && v > anchors[i])
-            ++i;
-        int span = anchors[i] - anchors[i - 1];
-        int y = point[i - 1] + ((v - anchors[i - 1]) * (point[i] - point[i - 1]) + span / 2) / span;
-        return jlimit(floor, ceiling, y);
+        return jlimit(floor, ceiling, (int)std::floor(value((float)v) + .5f));
     }
 };
-std::atomic<uint64> velocityMap{VelocityMap{}.pack()};
+// Editors and project saves share the nodes. MIDI reads only one precomputed
+// byte per note, without locking, allocating or evaluating the curve.
+struct VelocityState {
+    mutable CriticalSection lock;
+    VelocityMap curve;
+    std::atomic<uint8> table[128]{};
+    VelocityState() {
+        for (int i = 0; i < 128; ++i)
+            table[i] = (uint8)i;
+    }
+    VelocityMap load() const {
+        const ScopedLock guard(lock);
+        return curve;
+    }
+    void store(const VelocityMap &next) {
+        const ScopedLock guard(lock);
+        curve = next;
+        for (int i = 1; i < 128; ++i)
+            table[i].store((uint8)curve.map(i), std::memory_order_relaxed);
+    }
+} velocityMap;
 std::atomic<int> lastStrike{0};
 std::atomic<unsigned> strikes[128]{};
 int velocityInput(int raw) {
-    int v = VelocityMap::unpack(velocityMap.load()).map(raw);
+    int v = velocityMap.table[raw].load(std::memory_order_relaxed);
     ++strikes[raw];
     lastStrike = (raw << 8) | v;
     return v;
 }
 
 void saveControllers(XmlElement &xml) const {
-    xml.setAttribute("version", 1);
-    auto a = VelocityMap::unpack(velocityMap.load());
+    xml.setAttribute("version", 2);
+    auto a = velocityMap.load();
     xml.setAttribute("min", a.floor);
     xml.setAttribute("max", a.ceiling);
     xml.setAttribute("fixed", a.fixed);
-    for (int i = 0; i < 5; ++i)
-        xml.setAttribute("v" + String(i), a.point[i]);
+    xml.setAttribute("nodes", (int)a.nodes.size());
+    for (int i = 0; i < (int)a.nodes.size(); ++i) {
+        xml.setAttribute("x" + String(i), a.nodes[i].x);
+        xml.setAttribute("v" + String(i), a.nodes[i].y);
+        xml.setAttribute("bend" + String(i), a.nodes[i].bend);
+    }
     for (int i = 0; i < routeCount; ++i) {
         auto b = mappings->get(i);
         if (!b.id)
@@ -450,17 +473,27 @@ bool restoreControllers(const XmlElement *xml) {
     std::array<Binding, routeCount> next{};
     VelocityMap a;
     if (xml) {
-        if (!xml->hasTagName("EmberControllers") || xml->getIntAttribute("version") != 1)
+        const int version = xml->getIntAttribute("version");
+        if (!xml->hasTagName("EmberControllers") || (version != 1 && version != 2))
             return false;
         a.floor = xml->getIntAttribute("min");
         a.ceiling = xml->getIntAttribute("max");
         a.fixed = xml->getIntAttribute("fixed", -1);
         if (a.floor < 1 || a.ceiling < a.floor || a.ceiling > 127 || !isPositiveAndBelow(a.fixed, 128))
             return false;
-        for (int i = 0; i < 5; ++i) {
-            a.point[i] = xml->getIntAttribute("v" + String(i));
-            if (a.point[i] < (i ? a.point[i - 1] : 1) || a.point[i] > 127)
+        const int count = version == 1 ? 5 : xml->getIntAttribute("nodes");
+        if (count < 2 || count > VelocityMap::maxNodes)
+            return false;
+        a.nodes.clear();
+        for (int i = 0; i < count; ++i) {
+            const int x = version == 1 ? VelocityMap::anchors[i] : xml->getIntAttribute("x" + String(i));
+            const int y = xml->getIntAttribute("v" + String(i));
+            const int bend = version == 1 ? 0 : xml->getIntAttribute("bend" + String(i), 101);
+            if ((i == 0 ? x != 1 : x <= a.nodes.back().x) || x > 127 ||
+                y < (i ? a.nodes.back().y : 1) || y > 127 || bend < -100 || bend > 100 ||
+                (i == count - 1 && (x != 127 || bend != 0)))
                 return false;
+            a.nodes.push_back({x, y, bend});
         }
         for (auto *x : xml->getChildIterator()) {
             int ch = x->getIntAttribute("channel"), cc = x->getIntAttribute("cc", -1);
@@ -484,7 +517,7 @@ bool restoreControllers(const XmlElement *xml) {
         }
     }
     mappings->listen = -1;
-    velocityMap = a.pack();
+    velocityMap.store(a);
     for (int i = 0; i < routeCount; ++i)
         if (next[i].id || mappings->entries[i].load())
             mappings->set(i, next[i]);
