@@ -18,27 +18,12 @@ pub(crate) struct Mechanics {
     modes: [Mode; 32],
     pub depth: u8,
     pub soft: bool,
-    movement: f32,
-    noise: f32,
-    impact: f32,
-    phase: f32,
-    body: f32,
-    felt: f32,
-    seed: u32,
+    action: crate::pedal::Action,
 }
 
 impl Mechanics {
-    pub fn pedal(&mut self, value: u8, audible: bool) {
-        let delta = value.abs_diff(self.depth) as f32 / 127.;
-        // Accumulate travel over the last few milliseconds. A controller
-        // sending many small increments can still produce a firm stroke.
-        self.movement = (self.movement + delta).min(1.);
-        if (self.depth >= 64) != (value >= 64) && audible {
-            let force = 0.12 + 0.88 * self.movement;
-            self.noise = (self.noise + force).min(1.5);
-            self.impact =
-                (self.impact + if value >= 64 { force } else { -0.75 * force }).clamp(-1.5, 1.5);
-        }
+    pub fn pedal(&mut self, value: u8, audible: bool, class: u8) {
+        self.action.travel(self.depth, value, audible, class);
         self.depth = value;
     }
 
@@ -119,32 +104,6 @@ impl Mechanics {
             }
             m.phase = [x, y];
         }
-        self.movement *= (-65. * l.len() as f32 / sr).exp();
-        if self.noise == 0. {
-            return;
-        }
-        let slow = (-27. / sr).exp();
-        let quick = (-185. / sr).exp();
-        let body = 1. - (-TAU * 155. / sr).exp();
-        let felt = 1. - (-TAU * 2100. / sr).exp();
-        for (a, b) in l.iter_mut().zip(r) {
-            self.seed = self.seed.wrapping_mul(1664525).wrapping_add(1013904223);
-            let white = (self.seed as i32 as f32) / 2147483648.;
-            self.phase = (self.phase + TAU * 88. / sr) % TAU;
-            self.body += body * (white * self.noise + self.impact * self.phase.sin() - self.body);
-            self.felt += felt * (white * self.noise - self.felt);
-            let x = (self.body * 0.056 + self.felt * 0.012) * levels[1];
-            *a += x;
-            *b += x;
-            self.impact *= quick;
-            self.noise *= slow;
-            if self.noise < 1e-6 {
-                self.noise = 0.;
-                self.impact = 0.;
-                self.body = 0.;
-                self.felt = 0.;
-                break;
-            }
-        }
+        self.action.mix(l, r, sr, levels[1]);
     }
 }

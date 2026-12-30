@@ -7,6 +7,7 @@ mod audit;
 mod mechanics;
 mod nsmp;
 mod organ;
+mod pedal;
 mod piano;
 mod piano_clock;
 mod piano_voice;
@@ -872,7 +873,7 @@ impl Engine {
                         }
                     }
                     if let Some(m) = &mut self.mechanics {
-                        m.pedal(val, self.pedal_noise && gain > 0.);
+                        m.pedal(val, self.pedal_noise && gain > 0., self.piano.class);
                     }
                     self.pedal = down;
                 } else {
@@ -1105,7 +1106,10 @@ impl Engine {
                 r,
                 sr,
                 if self.sympathetic { open } else { 0 },
-                self.acoustic_levels,
+                [
+                    self.acoustic_levels[0],
+                    if self.pedal_noise { self.acoustic_levels[1] } else { 0. },
+                ],
             );
         }
         let b = 1. - (-7500. / sr).exp();

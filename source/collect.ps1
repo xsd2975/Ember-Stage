@@ -18,5 +18,6 @@ try {
         Copy-Item -LiteralPath "Release/Ember Stage.library" -Destination "./Ember Stage.library" -Force
     }
     Copy-Item ../drawbar/LICENSE Release/drawbar-LICENSE.txt -Force
+    Copy-Item src/pedal/README.md Release/Salamander-pedal-credits.md -Force
 
 } finally { Pop-Location }
