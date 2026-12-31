@@ -110,6 +110,20 @@
     editor->mouseWheelMove(mouse(a.x, a.y), wheel);
     if (p.sound[0] != oldString)
         return 507;
+    auto &pedalDb = p.sound[Piano::pedalLevel];
+    const int was = pedalDb.load();
+    pedalDb = Piano::pedalReferenceDb;
+    if (ui.settingsPage().rows[1].value != "0 dB")
+        return 883;
+    for (int n = 0; n < 20; ++n)
+        step(1);
+    if (ui.settingsPage().rows[1].value != "+18 dB" || pedalDb != 36)
+        return 884;
+    for (int n = 0; n < 44; ++n)
+        step(1, -1);
+    if (ui.settingsPage().rows[1].value != "-24 dB" || pedalDb != -6)
+        return 885;
+    pedalDb = was;
     click(828, 126);
     if (ui.settingsTab != Face::pedalsTab || ui.jack != 2)
         return 508;

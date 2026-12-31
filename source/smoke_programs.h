@@ -141,6 +141,9 @@
     button(137);
     if (!waitEdit() || ui.bankSlot != 509 || ui.bankName(509) != "Smoke Test")
         return 150;
+    const auto storedKey = ui.presetKey();
+    if (!storedKey.startsWith("bank:") || !ui.starPreset(storedKey))
+        return 923;
     button(158);
     button(148);
     button(146);
@@ -160,6 +163,14 @@
     ui.loadProgramAt(7, 63);
     if (!waitEdit() || ui.bankSlot != 511 || p.level(0) != 47 || p.currentPreset() != "Smoke Test")
         return 154;
+    if (ui.presetKey() != storedKey || !ui.catalog.stars.contains(storedKey))
+        return 924;
+    ui.libraryView.open(Face::Library::favorites);
+    if (ui.libraryView.count(1) != 1 || ui.libraryView.items.front().code != "H:88")
+        return 925;
+    ui.libraryView.close();
+    if (!ui.starPreset(storedKey))
+        return 926;
     // The destination is audible, but the current Program and host state
     // must remain untouched. Browse through an empty slot before returning.
     p.level(0) = 0;

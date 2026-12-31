@@ -1,7 +1,7 @@
 {
     MemoryBlock original, stored;
     p.getStateInformation(original);
-    selectView(9);
+    selectView(Face::studioButton);
     if (ui.view != Face::studioView || p.view != Face::studioView)
         return 601;
     ui.syncEditor();
@@ -53,7 +53,7 @@
     click(1150, 26);
     if (!waitEdit() || ui.editRead(ui.layerBits[0] + 55, 2) != (previous + 1) % 3)
         return 637;
-    selectView(9);
+    selectView(Face::studioButton);
     click(824, 472);
     if (!waitEdit() || p.level(0) != changed || ui.canRedo())
         return 638;
@@ -116,7 +116,7 @@
             return 690;
         snapshot("Studio-priority-panel");
         p.scroll = oldScroll;
-        selectView(9);
+        selectView(Face::studioButton);
     }
     MouseWheelDetails glideScroll{};
     int glide = ui.menuValue(192);
@@ -176,7 +176,7 @@
     selectView(1);
     if (ui.synV(11, 6) != 2)
         return 622;
-    selectView(9);
+    selectView(Face::studioButton);
     auto at = mouse(600, 216).position;
     MouseEvent popup(Desktop::getInstance().getMainMouseSource(), at, ModifierKeys::rightButtonModifier, 1.f, 0,
                      0, 0, 0, editor.get(), editor.get(), Time(), at, Time(), 1, false);

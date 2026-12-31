@@ -113,7 +113,7 @@ void studioInfo() {
     if (stInfoFile != file) {
         stInfoFile = file;
         stInfoSize = file == File{} ? String() : file.existsAsFile() ?
-            String(file.getSize() / 1048576., 2) + " MB" : String("File missing");
+            String(librarySize(file) / 1048576., 2) + " MB" : String("File missing");
         repaint();
     }
 }

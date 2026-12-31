@@ -53,6 +53,7 @@ struct FileKey {
     path: PathBuf,
     len: u64,
     modified: std::time::SystemTime,
+    linked_crc: Option<u32>,
 }
 struct Entry {
     key: FileKey,
@@ -116,19 +117,29 @@ impl Cache {
         expected: Option<u64>,
         synth: bool,
     ) -> Result<Box<Engine>, String> {
-        let meta = fs::metadata(path).map_err(|e| e.to_string())?;
+        let link = links::lookup(path).map_err(|e| e.to_string())?;
+        let source_path = link.as_ref().map_or(path, |r| r.source.as_path());
+        let meta = fs::metadata(source_path).map_err(|e| e.to_string())?;
+        let len = link.as_ref().map_or(meta.len(), |r| r.size);
         if !meta.is_file()
-            || meta.len() > 512 * 1024 * 1024
-            || expected.is_some_and(|n| n != meta.len())
-            || !path
-                .extension()
-                .is_some_and(|x| x.eq_ignore_ascii_case(if synth { "nsmp4" } else { "npno" }))
+            || len > 512 * 1024 * 1024
+            || expected.is_some_and(|n| n != len)
+            || !path.extension().is_some_and(|x| {
+                if synth {
+                    ["nsmp", "nsmp3", "nsmp4"]
+                        .iter()
+                        .any(|e| x.eq_ignore_ascii_case(e))
+                } else {
+                    x.eq_ignore_ascii_case("npno")
+                }
+            })
         {
             return Err(format!("Invalid or incomplete sound {}", path.display()));
         }
         let key = FileKey {
             path: path.to_owned(),
-            len: meta.len(),
+            len,
+            linked_crc: link.as_ref().map(|r| r.crc),
             modified: meta.modified().map_err(|e| e.to_string())?,
         };
         let source = {
@@ -152,7 +163,7 @@ impl Cache {
         let (template, _) = source
             .0
             .get_or_init(|| {
-                let file_len = meta.len() as usize;
+                let file_len = len as usize;
                 // Budget for compressed input, decoded samples and short-lived
                 // allocations. Only the actual size check below can reject a load.
                 let forecast = file_len.saturating_mul(6).saturating_add(512 << 20);
@@ -163,7 +174,11 @@ impl Cache {
                 if min > available_commit() {
                     return Err(LOW_MEMORY.into());
                 }
-                let bytes = self.2.read(path).map_err(|err| {
+                let bytes = match &link {
+                    Some(r) => r.read(),
+                    None => self.2.read(path),
+                }
+                .map_err(|err| {
                     if err.kind() == std::io::ErrorKind::OutOfMemory {
                         LOW_MEMORY.to_owned()
                     } else {

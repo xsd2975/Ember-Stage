@@ -11,7 +11,7 @@ The [AGPLv3](LICENSE) applies to the original Ember Stage code and original artw
 
 ## Grand piano pedal recordings
 
-The four embedded mechanical sound effects (pedalD1, pedalD2, pedalU1 and pedalU2) are adapted from [Salamander Grand Piano V3](https://archive.org/details/SalamanderGrandPianoV3) by Alexander Holm, [CC BY 3.0 Unported](https://creativecommons.org/licenses/by/3.0/). The [SFZ edition](https://github.com/sfzinstruments/SalamanderGrandPiano) was prepared by kinwie. Ember Stage normalizes levels, fades the boundaries and converts these recordings to 48 kHz stereo 16-bit PCM. The recordings retain their separate CC BY license.
+The current plugin uses modelled pedal sounds. The four offline comparison files (pedalD1, pedalD2, pedalU1 and pedalU2) are adapted from [Salamander Grand Piano V3](https://archive.org/details/SalamanderGrandPianoV3) by Alexander Holm, [CC BY 3.0 Unported](https://creativecommons.org/licenses/by/3.0/). The [SFZ edition](https://github.com/sfzinstruments/SalamanderGrandPiano) was prepared by kinwie. Ember Stage normalizes levels, fades the boundaries and converts these recordings to 48 kHz stereo 16-bit PCM. The recordings retain their separate CC BY license.
 
 ## Research
 

@@ -66,7 +66,7 @@ void selectPreset(int index) {
 
 // Read-only migration of the former four-slot session into the synthetic
 // Program. Delta bits below are relative to the fixed init_data() defaults.
-void restoreLegacy(const XmlElement &xml, bool hardReset = false) {
+void restoreLegacy(const XmlElement &xml, bool hardReset = false, String source = {}) {
     auto value = [&](String key, int fallback, int maxValue) {
         return jlimit(0, maxValue, xml.getIntAttribute(key, fallback));
     };
@@ -110,5 +110,5 @@ void restoreLegacy(const XmlElement &xml, bool hardReset = false) {
     }
     setSplit(e, value("split", 0, 11), value("fade", 0, 2));
     openArtist(tineProgram(), &saved, e, xml.getStringAttribute("preset", "Imported Program"),
-               jlimit(-1, comboCount - 1, xml.getIntAttribute("presetIndex", -1)), hardReset);
+               jlimit(-1, comboCount - 1, xml.getIntAttribute("presetIndex", -1)), hardReset, -1, -1, -1, source);
 }

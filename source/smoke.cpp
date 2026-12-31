@@ -55,7 +55,8 @@ int main(int argc, char **argv) {
     Piano::testBankFile = bankFile.getFile();
     double initStart = Time::getMillisecondCounterHiRes();
     Piano p;
-    if (p.sound[Piano::tonewheelMode] != 1 || p.sound[Piano::clickLevel] != 0)
+    if (p.sound[Piano::tonewheelMode] != 1 || p.sound[Piano::clickLevel] != 0 ||
+        p.sound[Piano::pedalLevel] != Piano::pedalReferenceDb)
         return 191;
     p.prepareToPlay(48000, 256);
     struct NoteLevels {
@@ -320,6 +321,8 @@ int main(int argc, char **argv) {
         !drop->isInterestedInFileDrag({file.getFullPathName()}))
         return 21;
 
+#include "smoke_import.h"
+#include "smoke_favorites.h"
 #include "smoke_studio.h"
 #include "smoke_studio_edit.h"
 #include "smoke_global_fx.h"
@@ -381,17 +384,19 @@ int main(int argc, char **argv) {
     // Explicit layer drop must not redirect a sample to the focused layer.
     auto synB = ui.artistBox(5).getCentre();
     drop->filesDropped({sample.getFullPathName()}, roundToInt(synB.x), roundToInt(synB.y + 52));
-    if (!waitEdit() || ui.pianoFile(5) != sample || p.artistPanel().kinds[2] == 8 || p.layers[0] != 36 ||
+    if (!waitImport() || !waitEdit() || !ui.pianoFile(5).hasIdenticalContentTo(sample) || p.artistPanel().kinds[2] == 8 || p.layers[0] != 36 ||
         p.layers[1] != 1)
         return 118;
     // Existing sessions without these attributes keep their original Clean / Normal.
     initXml->removeAttribute("acoustic9");
     initXml->removeAttribute("acoustic10");
+    initXml->setAttribute("acoustic1", 6);
     MemoryBlock oldSound;
     AudioProcessor::copyXmlToBinary(*initXml, oldSound);
     p.sound[Piano::clickLevel] = 1;
     p.setStateInformation(oldSound.getData(), (int)oldSound.getSize());
-    if (p.sound[Piano::tonewheelMode] != 0 || p.sound[Piano::clickLevel] != 0)
+    if (p.sound[Piano::tonewheelMode] != 0 || p.sound[Piano::clickLevel] != 0 ||
+        p.sound[Piano::pedalLevel] != 6 || ui.soundValue(Piano::pedalLevel, 6) != "-12 dB")
         return 192;
     p.resetSound();
     if (p.sound[Piano::tonewheelMode] != 1 || p.sound[Piano::clickLevel] != 0)
@@ -420,15 +425,15 @@ int main(int argc, char **argv) {
     // Drop on the keybed instead of a specific mixer strip. Both operations
     // edit the current Program and leave the other sound and scene intact.
     drop->filesDropped({sample.getFullPathName()}, 900, 420);
-    if (!waitEdit() || p.artistPath() != init.getFullPathName() || p.layers[0] != 5 || p.layers[1] != 1 ||
-        p.artistPanel().kinds[2] != 8 || ui.pianoFile(2) != sample)
+    if (!waitImport() || !waitEdit() || p.artistPath() != init.getFullPathName() || p.layers[0] != 5 || p.layers[1] != 1 ||
+        p.artistPanel().kinds[2] != 8 || !ui.pianoFile(2).hasIdenticalContentTo(sample))
         return 22;
     drop->filesDropped({file.getFullPathName()}, 900, 420);
-    if (!waitEdit() || p.artistPath() != init.getFullPathName() || p.layers[0] != 5 || p.layers[1] != 1 ||
-        ui.pianoFile(0) != file || ui.pianoFile(2) != sample)
+    if (!waitImport() || !waitEdit() || p.artistPath() != init.getFullPathName() || p.layers[0] != 5 || p.layers[1] != 1 ||
+        !ui.pianoFile(0).hasIdenticalContentTo(file) || !ui.pianoFile(2).hasIdenticalContentTo(sample))
         return 25;
     for (int index = 0; index < 6; ++index) {
-        if (!combine(index) || ui.pianoFile(0) != file || ui.pianoFile(2) != sample)
+        if (!combine(index) || !ui.pianoFile(0).hasIdenticalContentTo(file) || !ui.pianoFile(2).hasIdenticalContentTo(sample))
             return 39;
         if (index == 0) {
             // Both note-offs use the same release velocity. Their mechanical

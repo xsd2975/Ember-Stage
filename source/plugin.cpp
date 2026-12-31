@@ -1,6 +1,7 @@
 #include <juce_audio_utils/juce_audio_utils.h>
 #include "BinaryData.h"
 #include <bit>
+#include <set>
 #include <deque>
 #include <optional>
 #include <thread>
@@ -25,6 +26,11 @@ struct EditIo {
     } pianos[2]{};
 };
 static_assert(sizeof(EditIo) == 5252);
+void em_sound_name(uint32, bool, char *, size_t);
+bool em_import_ext(const char *);
+void em_import_patterns(char *, size_t);
+uint64_t em_link_read(const char *, uint8 *, size_t);
+bool em_import(uint8, const char *, const char *, bool (*)(void *, int), void *, char *, size_t);
 void em_init_base(uint8 *base);
 uint8 em_section(const uint8 *, size_t, uint8, uint8 *, uint32 *);
 uint32 em_library_id(const char *);
@@ -51,6 +57,13 @@ uint32 em_vibrato_motion(const Artist *, uint32);
 void em_program_config(Artist *, const ProgramPanel *, double, const float *, float);
 void em_mix_outputs(Artist *, float *const *, size_t, float, float, const uint8 *, uint8, const RenderDispatch *);
 void em_layer_peaks(Artist *, float *);
+}
+static bool indexedFile(const File &f) {
+    auto n = f.getParentDirectory().getFileName();
+    return n.startsWith("@=L-") || n.startsWith("@=M-");
+}
+static int64 librarySize(const File &f) {
+    return indexedFile(f) ? (int64)em_link_read(f.getFullPathName().toRawUTF8(), nullptr, 0) : f.getSize();
 }
 static const char *names[] = {"Volume", "Touch", "Release", "Timbre", "Space", "Key Up"};
 static const char *ids[] = {"volume", "touch", "release", "timbre", "space", "keyUp"};
@@ -142,7 +155,7 @@ struct EditState {
             paths[i] = library.resolve(xml.getStringAttribute("sound" + String(i)));
             if (paths[i].isNotEmpty() &&
                 (!File::isAbsolutePath(paths[i]) ||
-                 !paths[i].endsWithIgnoreCase(i < 2 ? ".npno" : ".nsmp4") || !File(paths[i]).existsAsFile()))
+                 !File(paths[i]).hasFileExtension(i < 2 ? "npno" : "nsmp;nsmp3;nsmp4") || !File(paths[i]).existsAsFile()))
                 return false;
         }
         return true;
@@ -209,6 +222,7 @@ class Piano final : public AudioProcessor {
     RenderPool renderPool;
     ProgramPanel panel{}, restorePanel{};
     String programPath, programRequest, programStatus;
+    String userSource, requestedSource;
     bool queuedProgram = false, restoreProgram = false;
     int requestedCombo = -1, requestedPart = -1;
     unsigned programTicket = 0, completedTicket = 0;
@@ -395,6 +409,7 @@ class Piano final : public AudioProcessor {
                         bypassFast = ((job.io.base[515 / 8] ^ job.io.delta[515 / 8]) & (128 >> (515 % 8))) != 0;
                         panel = x;
                         programPath = path;
+                        userSource = requestedSource;
                         presetTitle =
                             restoreTitle.isEmpty() ? File(path).getFileNameWithoutExtension() : restoreTitle;
                         presetIndex = requestedCombo;
@@ -413,6 +428,7 @@ class Piano final : public AudioProcessor {
                             requestedLive = requestedBank = -1;
                             restoreProgram = false;
                             requestedCombo = requestedPart = -1;
+                            requestedSource.clear();
                             restoreTitle.clear();
                             ++programTicket;
                         }
@@ -499,6 +515,25 @@ class Piano final : public AudioProcessor {
         ready.notify_one();
         return true;
     }
+    // When no library exists, bind the writable import location without resetting Init edits.
+    Result bindImportRoot(const File &root) {
+        auto next = SoundLibrary::at(root);
+        auto result = next.persist();
+        if (result.failed()) return result;
+        std::lock_guard state(mutex);
+        auto old = artistFolder();
+        const ScopedLock guard(libraryLock);
+        locations = next;
+        auto rebase = [&](String &path) {
+            if (path.isNotEmpty() && File(path).isAChildOf(old))
+                path = root.getChildFile("Artist Programs").getChildFile(File(path).getRelativePathFrom(old)).getFullPathName();
+        };
+        rebase(programPath);
+        rebase(programRequest);
+        for (auto &s : live.slots) rebase(s.path);
+        rebase(live.previous.path);
+        return Result::ok();
+    }
     Result chooseLibrary(const File &folder) {
         auto next = libraryPaths();
         if (next.root != folder)
@@ -512,17 +547,17 @@ class Piano final : public AudioProcessor {
     }
     Result openArtist(const File &file, const ProgramPanel *saved = nullptr, const EditState &edit = {},
                       String title = {}, int combo = -1, bool hardReset = false, int targetLive = -1,
-                      int targetBank = -1, int part = -1) {
-        if (file == File{} || (!isInit(file) && (!file.hasFileExtension("ns4p") || file.getSize() != 868 ||
+                      int targetBank = -1, int part = -1, String source = {}) {
+        if (file == File{} || (!isInit(file) && (!file.hasFileExtension("ns4p") || (!indexedFile(file) && file.getSize() != 868) ||
                                                  !file.isAChildOf(artistFolder()) ||
                                                  !file.getSiblingFile("instruments.tsv").existsAsFile())))
             return Result::fail("Choose a Stage 4 program from Artist Programs with its instrument index.");
-        return queueArtist(file, nullptr, saved, edit, title, combo, hardReset, targetLive, targetBank, part);
+        return queueArtist(file, nullptr, saved, edit, title, combo, hardReset, targetLive, targetBank, part, source);
     }
 private:
     Result queueArtist(const File &file, const SoundLibrary *next, const ProgramPanel *saved = nullptr,
                        const EditState &edit = {}, String title = {}, int combo = -1, bool hardReset = false,
-                       int targetLive = -1, int targetBank = -1, int part = -1) {
+                       int targetLive = -1, int targetBank = -1, int part = -1, String source = {}) {
         {
             std::lock_guard l(mutex);
             cancelPreviewLocked();
@@ -546,6 +581,7 @@ private:
             requestedBank = !hardReset && targetLive >= 0 ? bankHint.load() : targetBank;
             requestReset = hardReset;
             requestedCombo = combo;
+            requestedSource = source;
             ++programTicket;
             queuedProgram = true;
             queuedEdit = false;
@@ -643,12 +679,18 @@ public:
     // Append to the saved acoustic indices. Missing fields in older sessions
     // read as zero, retaining their original Clean / Normal sound.
     static constexpr int tonewheelMode = 9, clickLevel = 10;
-    static constexpr int soundRange[] = {6, 6, 2, 1, 1, 1, 1, 1, 2, 2, 1};
+    // Host state and DSP use absolute dB. Only the display is relative to
+    // the new reference, so old projects keep their exact pedal balance.
+    static constexpr int pedalLevel = 1, pedalReferenceDb = 18;
+    static constexpr int soundRange[] = {6, pedalReferenceDb + 18, 2, 1, 1, 1, 1, 1, 2, 2, 1};
+    static int clampSound(int i, int value) {
+        return jlimit(i == pedalLevel ? -6 : i >= 7 ? 0 : -soundRange[i], soundRange[i], value);
+    }
     static constexpr int soundCount = (int)std::size(soundRange);
     std::atomic<int> sound[soundCount]{};
     void resetSound() {
         for (int i = 0; i < soundCount; ++i)
-            sound[i] = i == tonewheelMode ? 1 : 0;
+            sound[i] = i == pedalLevel ? pedalReferenceDb : i == tonewheelMode ? 1 : 0;
     }
     void saveSound(XmlElement &xml) const {
         for (int i = 0; i < soundCount; ++i)
@@ -657,6 +699,10 @@ public:
     static constexpr const char *combinations[] = {"Piano A",  "Dual Piano", "Piano + Sample",
                                                    "B3 Organ", "C4 Trio",    "Sample Solo"};
     static constexpr int comboCount = std::size(combinations);
+    String userPreset() {
+        std::lock_guard l(mutex);
+        return userSource;
+    }
     String currentPreset() {
         std::lock_guard l(mutex);
         return programStatus.isNotEmpty() ? programStatus : presetTitle;
@@ -687,6 +733,8 @@ public:
         if (!program.writeTo(dest))
             return Result::fail("Could not write the preset.");
         std::lock_guard l(mutex);
+        userSource = dest.getFullPathName();
+        bankHint = -1;
         presetTitle = dest.getFileNameWithoutExtension();
         presetIndex = -1;
         return Result::ok();
@@ -717,7 +765,7 @@ public:
                 if (path.isEmpty() || (String(key) == "fileS" && path == "@empty"))
                     continue;
                 if (!File::isAbsolutePath(path) ||
-                    !path.endsWithIgnoreCase(String(key) == "fileS" ? ".nsmp4" : ".npno") ||
+                    !File(path).hasFileExtension(String(key) == "fileS" ? "nsmp;nsmp3;nsmp4" : "npno") ||
                     !File(path).existsAsFile())
                     return Result::fail("Missing or invalid sound file\n" + path);
             }
@@ -726,7 +774,7 @@ public:
                 return Result::fail("Invalid parameter.");
         xml->setAttribute("presetIndex", -1);
         xml->setAttribute("preset", file.getFileNameWithoutExtension());
-        return applyProgram(*xml, false, -1);
+        return applyProgram(*xml, false, -1, -1, -1, file.getFullPathName());
     }
     bool isBusesLayoutSupported(const BusesLayout &b) const override {
         if (b.outputBuses.size() == 1)
@@ -1009,6 +1057,7 @@ class Face final : public AudioProcessorEditor, private Timer, public FileDragAn
     std::array<int, 25> lastMode{};
     float previous[6]{};
     void timerCallback() override {
+        finishImport();
         checkWindowSize();
         if (pending)
             commitPatch();
@@ -1021,6 +1070,13 @@ class Face final : public AudioProcessorEditor, private Timer, public FileDragAn
         if (libraryView.isVisible() && !libraryView.valid())
             libraryView.close();
         auto now = Time::getMillisecondCounterHiRes();
+        if (now >= catalogPoll) {
+            catalogPoll = now + 1000.;
+            if (catalog.refresh()) {
+                libraryView.catalogChanged();
+                edited = true;
+            }
+        }
         edited |= meterBlinkChanged(now);
         p.mixerVisible.store(view == 0 && !dockZones && isShowing(), std::memory_order_relaxed);
         if (view == 0)
@@ -1182,6 +1238,12 @@ class Face final : public AudioProcessorEditor, private Timer, public FileDragAn
         }
         if (a.y < 0) {
             if (stPicker) studioClosePicker();
+            if (scopeBox().contains(a.translated(0, 52)) && libraryView.programPage() != Library::artists) {
+                libraryView.leaveCollection();
+                return repaint();
+            }
+            if (toolbarAt(a) == starButton && e.mods.isPopupMenu())
+                return libraryView.open(Library::favorites);
             useToolbar(toolbarAt(a));
             return;
         }
@@ -1320,7 +1382,7 @@ class Face final : public AudioProcessorEditor, private Timer, public FileDragAn
                 settingsReset = false;
                 repaint();
             } else
-                useToolbar(previousView == studioView ? 9 : previousView);
+                useToolbar(previousView == studioView ? studioButton : previousView);
             return true;
         }
         return false;
@@ -1353,30 +1415,30 @@ class Face final : public AudioProcessorEditor, private Timer, public FileDragAn
         }
     }
     bool isInterestedInFileDrag(const StringArray &paths) override {
-        return view != settingsView && paths.size() == 1 &&
-               (isSectionFile(File(paths[0])) || paths[0].endsWithIgnoreCase(".npno") || paths[0].endsWithIgnoreCase(".nsmp4") ||
-                paths[0].endsWithIgnoreCase(".ns4p") || paths[0].endsWithIgnoreCase(".emberpreset"));
+        return !paths.isEmpty() && paths.size() <= 8192 &&
+               std::all_of(paths.begin(), paths.end(), [](const String &path) {
+                   return File::isAbsolutePath(path) && (acceptsImport(File(path)) || File(path).isDirectory());
+               });
     }
     void filesDropped(const StringArray &files, int x, int y) override {
         if (isInterestedInFileDrag(files)) {
             libraryView.close();
-            if (isSectionFile(File(files[0])))
-                return loadSectionFile(File(files[0]));
-            if (files[0].endsWithIgnoreCase(".emberpreset") || files[0].endsWithIgnoreCase(".ns4p")) {
-                presetResult(p.openPreset(File(files[0])));
-                return;
-            }
+            const File first(files[0]);
+            if (files.size() != 1 || !first.hasFileExtension("npno;nsmp;nsmp3;nsmp4"))
+                return startImport(files);
+            // Capture the target before the worker starts. Do not refocus another layer on completion.
+            if (view == settingsView)
+                return startImport(files);
             Point<float> a{1200.f * x / getWidth(), 672.f * y / getHeight() - 52};
             if (!p.programReady())
-                return;
+                return startImport(files);
             syncEditor();
-            const bool sample = files[0].endsWithIgnoreCase(".nsmp4");
+            const bool sample = !first.hasFileExtension("npno");
             int target = sample ? synUI() : pnoLayer;
             if (view == studioView) {
                 int layer = studioLayerAt(a);
                 if (layer >= 0 && (sample ? isSyn(layer) : layer < 2)) target = layer;
-                recorded = false;
-                return chooseSound(target, File(files[0]));
+                return startImport(files, target);
             }
             const int id = hardwareAt(a);
             for (int i = 0; i < 7; ++i)
@@ -1384,8 +1446,7 @@ class Face final : public AudioProcessorEditor, private Timer, public FileDragAn
                     (id == switches[i] || id == faders[i] ||
                      (!view && !dockSound && (dockZones ? zoneLane(i) : mixerStrip(i)).contains(a))))
                     target = i;
-            recorded = false;
-            chooseSound(target, File(files[0]));
+            startImport(files, target);
         }
     }
 };

@@ -7,7 +7,7 @@ static int factorySection(const File &file) {
                                            : -1;
 }
 static bool isSectionFile(const File &file) { return factorySection(file) >= 0; }
-File sectionSource(uint32 id, bool piano) {
+File sectionSource(uint32 id, bool piano, File source = {}) {
     if (!id || p.library(0) == File{})
         return {};
     auto root = p.artistFolder().getParentDirectory();
@@ -31,11 +31,17 @@ File sectionSource(uint32 id, bool piano) {
                 continue;
             auto f = root.getChildFile(relative);
             if (f.isAChildOf(root) && f.hasFileExtension(piano ? "npno" : "nsmp4") && f.existsAsFile() &&
-                f.getSize() == row[lenCol].unquoted().getLargeIntValue())
+                librarySize(f) == row[lenCol].unquoted().getLargeIntValue())
                 return f;
         }
         return {};
     };
+    if (source != File{} && source.isAChildOf(p.artistFolder())) {
+        auto local = resolve(source.getSiblingFile("instruments.tsv"), 0, 2, 1, true);
+        if (local != File{}) return local;
+    }
+    auto global = resolve(root.getChildFile("Ember Sounds.tsv"), 0, 2, 1, true);
+    if (global != File{}) return global;
     for (auto &manifest : p.artistFolder().findChildFiles(File::findFiles, true, "instruments.tsv")) {
         auto found = resolve(manifest, 0, 2, 1, true);
         if (found != File{})
@@ -46,12 +52,13 @@ File sectionSource(uint32 id, bool piano) {
 }
 String readSectionFile(const File &file, LayerPatch &patch) {
     int sec = factorySection(file);
-    MemoryBlock bytes;
-    if (sec < 0 || file.getSize() < 165 || file.getSize() > 541 || !file.loadFileAsData(bytes))
+    uint8 bytes[541]{};
+    auto size = em_link_read(file.getFullPathName().toRawUTF8(), bytes, sizeof(bytes));
+    if (sec < 0 || size < 165 || size > sizeof(bytes))
         return "Cannot read Stage 4 section file";
     uint32 ids[7]{};
     patch.mask =
-        em_section((const uint8 *)bytes.getData(), bytes.getSize(), (uint8)sec, patch.body.io.delta, ids);
+        em_section(bytes, (size_t)size, (uint8)sec, patch.body.io.delta, ids);
     if (!patch.mask)
         return "Invalid, unsupported or empty section";
     patch.name = file.getFileNameWithoutExtension();
@@ -60,7 +67,7 @@ String readSectionFile(const File &file, LayerPatch &patch) {
         if (!(patch.mask & (1 << i)))
             continue;
         if (sec == 1 || (sec == 2 && !patch.get(layerBits[i]) && !patch.get(layerBits[i] + 80))) {
-            auto f = sectionSource(ids[i], sec == 1);
+            auto f = sectionSource(ids[i], sec == 1, file);
             if (f == File{})
                 return String(sec == 1 ? "Missing piano " : "Missing sample ") +
                        String::toHexString((int)ids[i]).toUpperCase();
@@ -95,6 +102,12 @@ void loadSectionFile(const File &file) {
     lib.openParts(sec, target, false);
     if (!lib.isVisible() || lib.page != Library::parts || lib.section != sec || lib.storing || p.busy())
         return;
+    for (int i = 0; i < lib.count(1); ++i)
+        if (lib.items[lib.hits[i]].file == file) {
+            lib.choice = i;
+            lib.reveal();
+            return lib.choosePart(true);
+        }
     if ((int)lib.slots.size() < Piano::partCapacity(sec))
         lib.slots.resize(Piano::partCapacity(sec));
     String code = file.getFileExtension().substring(1).toUpperCase() + "  ";

@@ -14,18 +14,21 @@ static constexpr int red = 0xffff7859, green = 0xffd2ff65, paper = 0xfff3efe6, g
 String lastPreset;
 bool lastOctaves = false;
 File presetFolder = File::getSpecialLocation(File::userDocumentsDirectory);
+static constexpr int presetButton = 5, saveButton = 7, studioButton = 8, starButton = 9;
+static constexpr const char *toolbarNames[] = {"Stage 88", "Panel", "Panic", "Settings", "<",
+                                              "", ">", "Save As...", "Studio", ""};
 static Rectangle<float> toolbar(int i) {
-    if (i == 9) return {925, 10, 77, 32};
-    if (i == 0) return {758, 10, 86, 32};
-    if (i == 1) return {847, 10, 75, 32};
-    if (i == 2) return {1110, 10, 74, 32};
-    static const Rectangle<float> boxes[] = {{1005, 10, 90, 32}, {189, 11, 32, 30},  {225, 10, 255, 32},
-                                             {484, 11, 32, 30},   {531, 11, 119, 30}, {656, 11, 95, 30}};
-    return boxes[i - 3];
+    static const Rectangle<float> boxes[] = {
+        {758, 10, 86, 32}, {847, 10, 75, 32}, {1110, 10, 74, 32}, {1005, 10, 90, 32},
+        {189, 11, 32, 30}, {259, 10, 346, 32}, {609, 11, 32, 30}, {656, 11, 95, 30},
+        {925, 10, 77, 32}, {225, 10, 34, 32}};
+    static_assert(std::size(boxes) == std::size(toolbarNames));
+    return boxes[i];
 }
+static Rectangle<float> scopeBox() { return {519, 11, 52, 30}; }
 static int toolbarAt(Point<float> a) {
     if (a.y < 0)
-        for (int i = 0; i < 10; i++)
+        for (int i = 0; i < (int)std::size(toolbarNames); i++)
             if (toolbar(i).contains(a.translated(0, 52)))
                 return i;
     return -1;
@@ -40,17 +43,23 @@ void presetBrowser(bool save) {
     if (save && !p.programReady())
         return presetResult(Result::fail("Wait for the Program to finish loading."));
     browser = std::make_unique<FileChooser>(
-        save ? "Save Ember preset" : "Open Ember preset",
+        save ? "Save Ember preset" : "Add to Library",
         save ? presetFolder.getChildFile(File::createLegalFileName(p.currentPreset()) + ".emberpreset")
              : presetFolder,
-        save ? "*.emberpreset" : "*.emberpreset;*.ns4p");
+        save ? String("*.emberpreset") : importPatterns());
     int mode = save ? FileBrowserComponent::saveMode | FileBrowserComponent::warnAboutOverwriting
-                    : FileBrowserComponent::openMode;
+                    : FileBrowserComponent::openMode | FileBrowserComponent::canSelectMultipleItems;
     browser->launchAsync(
         mode | FileBrowserComponent::canSelectFiles,
         [self = Component::SafePointer<Face>(this), save, gen = p.generation.load()](const FileChooser &fc) {
-            if (!self || fc.getResult() == File{})
+            if (!self || fc.getResults().isEmpty())
                 return;
+            if (!save) {
+                StringArray paths;
+                for (const auto &file : fc.getResults()) paths.add(file.getFullPathName());
+                self->presetFolder = fc.getResults()[0].getParentDirectory();
+                return self->startImport(paths);
+            }
             if (save && gen != self->p.generation)
                 return self->presetResult(Result::fail("The Program changed. Save again."));
             auto file = fc.getResult();
@@ -63,7 +72,7 @@ void presetBrowser(bool save) {
                 }
             }
             self->presetFolder = file.getParentDirectory();
-            self->presetResult(save ? self->p.savePreset(file) : self->p.openPreset(file));
+            self->presetFile(file, save);
         });
 }
 #include "stage_window.h"
@@ -75,6 +84,9 @@ const Array<File> &programFiles(bool refresh = false) {
     auto dir = p.artistFolder();
     if (dir != File{} && dir.isDirectory()) {
         indexedPrograms = dir.findChildFiles(File::findFiles, true, "*.ns4p");
+        for (int i = indexedPrograms.size(); --i >= 0;)
+            if (indexedPrograms[i].getRelativePathFrom(dir).startsWithChar('@'))
+                indexedPrograms.remove(i);
         indexedPrograms.sort();
     }
     return indexedPrograms;
@@ -89,6 +101,8 @@ static constexpr const char *soundLabels[] = {
     "B3 Tonewheel Mode", "B3 Click Level"};
 static_assert(std::size(soundLabels) == Piano::soundCount);
 static String soundValue(int k, int v) {
+    if (k == Piano::pedalLevel)
+        v -= Piano::pedalReferenceDb;
     if (k < 2)
         return (v > 0 ? "+" : "") + String(v) + " dB";
     if (k == 2)
@@ -104,10 +118,10 @@ static String soundValue(int k, int v) {
 void useToolbar(int i) {
     if (i < 0)
         return;
-    if (i < 2 || i == 9) {
+    if (i < 2 || i == studioButton) {
         if (view == 0 && (dockZones || dockSound))
             showDock(false, false);
-        if (i == 9) {
+        if (i == studioButton) {
             i = studioView;
             if (view != studioView) {
                 exitProgramUI();
@@ -128,7 +142,11 @@ void useToolbar(int i) {
         repaint();
         return;
     }
+    if (i == starButton)
+        return (void)starPreset(presetKey());
     if (i == 4 || i == 6) {
+        if (libraryView.stepCollection(i == 4 ? -1 : 1))
+            return;
         const auto &files = programFiles();
         if (!files.isEmpty()) {
             auto path = p.artistPath();
@@ -147,14 +165,14 @@ void useToolbar(int i) {
         repaint();
         return;
     }
-    if (i == 8)
+    if (i == saveButton)
         return presetBrowser(true);
     if (i == 2) {
         p.panic = true;
         return flash("PANIC", "All notes off");
     }
-    if (i == 5 || i == 7)
-        return libraryView.open(Library::artists);
+    if (i == presetButton)
+        return libraryView.open(libraryView.programPage());
     if (i == 3)
         openSettings(settingsTab);
 }
@@ -168,20 +186,32 @@ void paintToolbar(Graphics &g) {
         g.drawLine(20.f + 7 * i, 35, 25.f + 7 * i, 17, 4);
     label(g, {46, 9, 72, 34}, "EMBER", 22, paper);
     label(g, {114, 10, 60, 34}, "STAGE", 18, grey);
-    const char *names[] = {"Stage 88", "Panel", "Panic",  "Settings",  "<",
-                           "",         ">",     "Library", "Save As..."};
-    for (int i = 0; i < 9; ++i)
-        if (i != 5)
-            cap(g, toolbar(i), names[i], i == 3 ? view == settingsView : i < 2 && view == i);
-    cap(g, toolbar(9), "Studio", view == studioView);
-    auto box = toolbar(5);
+    for (int i = 0; i < (int)std::size(toolbarNames); ++i)
+        if (i != presetButton && i != starButton)
+            cap(g, toolbar(i), toolbarNames[i], i == studioButton ? view == studioView :
+                                                i == 3 ? view == settingsView : i < 2 && view == i);
+    auto box = toolbar(presetButton);
     g.setColour(Colour(0xff10161a));
-    g.fillRoundedRectangle(box, 4);
-    label(g, box.reduced(10, 0).withTrimmedRight(22), p.currentPreset(), 17, 0xffd6eef2,
+    g.fillRoundedRectangle(box.getUnion(toolbar(starButton)), 4);
+    starIcon(g, toolbar(starButton), catalog.stars.contains(presetKey()));
+    g.setColour(Colour(0xff354149));
+    g.drawVerticalLine(259, 16, 36);
+    auto scope = libraryView.programPage();
+    if (scope != Library::artists) {
+        auto marker = scopeBox();
+        const int tint = scope == Library::favorites ? 0xffffc45e : 0xff9bc7d4;
+        label(g, marker.withTrimmedRight(14), scope == Library::favorites ? "FAV" : scope == Library::manager ? "LIB" : scope == Library::banks ? "BANK" : "USER", 13, tint);
+        g.setColour(Colour((uint32)tint));
+        auto c = marker.getCentre().withX(marker.getRight() - 7);
+        g.drawLine(c.x - 3, c.y - 3, c.x + 3, c.y + 3, 1.4f);
+        g.drawLine(c.x - 3, c.y + 3, c.x + 3, c.y - 3, 1.4f);
+    }
+    label(g, box.reduced(10, 0).withTrimmedRight(scope == Library::artists ? 22 : 82), p.currentPreset(), 17, 0xffd6eef2,
           Justification::centredLeft);
     g.setColour(Colour(0xff9fb2ba));
     Path triangle;
-    triangle.addTriangle(456, 23, 466, 23, 461, 29);
+    const float x = box.getRight() - 19.f;
+    triangle.addTriangle(x - 5, 23, x + 5, 23, x, 29);
     g.fillPath(triangle);
 }
 void paintOctaves(Graphics &g) {
@@ -219,6 +249,8 @@ Rectangle<float> keyArea(int n) const {
 #include "stage_system.h"
 #include "stage_outputs.h"
 #include "stage_pedals.h"
+#include "stage_favorites.h"
+#include "stage_import.h"
 #include "stage_library.h"
 #include "stage_factory.h"
 int modelNote(Point<float> a) const {

@@ -18,12 +18,12 @@ pub(crate) struct Mechanics {
     modes: [Mode; 32],
     pub depth: u8,
     pub soft: bool,
-    action: crate::pedal::Action,
+    pub(super) action: crate::pedal::Action,
 }
 
 impl Mechanics {
-    pub fn pedal(&mut self, value: u8, audible: bool, class: u8) {
-        self.action.travel(self.depth, value, audible, class);
+    pub fn pedal(&mut self, value: u8, audible: bool, model: crate::pedal::Model) {
+        self.action.travel(self.depth, value, audible, model);
         self.depth = value;
     }
 
@@ -79,7 +79,7 @@ impl Mechanics {
         }
     }
 
-    pub fn mix(&mut self, l: &mut [f32], r: &mut [f32], sr: f32, open: u128, levels: [f32; 2]) {
+    pub fn mix_resonance(&mut self, l: &mut [f32], r: &mut [f32], sr: f32, open: u128, level: f32) {
         let damp = (-95. / sr).exp();
         for m in &mut self.modes {
             if m.phase == [0.; 2] {
@@ -98,12 +98,11 @@ impl Mechanics {
                     y = 0.;
                     break;
                 }
-                *a += x * (1. - m.pan) * levels[0];
-                *b += x * (1. + m.pan) * levels[0];
+                *a += x * (1. - m.pan) * level;
+                *b += x * (1. + m.pan) * level;
                 (x, y) = ((c * x + s * y) * decay, (c * y - s * x) * decay);
             }
             m.phase = [x, y];
         }
-        self.action.mix(l, r, sr, levels[1]);
     }
 }

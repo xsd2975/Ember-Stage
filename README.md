@@ -10,11 +10,26 @@ Choose the **Setup.exe** asset to install VST3, standalone or both. **Pre-releas
 
 This is an independent project inspired by the Nord Stage 4. It is not affiliated with, endorsed by or licensed by Clavia DMI AB. Hardware comparison is still in progress. No Nord samples, programs, update packages or extracted wavetables are included.
 
+## Supported formats
+
+Drop files or folders onto Ember Stage, or open **Settings → System → Library Manager**. The preset browser also has a **Library Manager** tab. Single playable programs load after import. Select a red entry to see which sound it needs.
+
+| What you can do | Formats |
+| --- | --- |
+| Recall a Stage 4 Program or Live snapshot | `.ns4p`, `.ns4l` |
+| Audition a section and apply it to the current Program | Organ `.ns4o`, piano `.ns4n`, synth `.ns4y` |
+| Play compatible piano and sample instruments | `.npno`, `.nsmp`, `.nsmp3`, `.nsmp4` |
+| Import supported members of an archive | Stage 4 backup `.ns4b`, `.ns4pbundle`, `.nw2pbundle`, ZIP and other ZIP-based Nord banks or bundles |
+| Open an Ember user preset | `.emberpreset` opens separately from Nord imports |
+| Inspect files from other models and settings | [Full read-only extension list](docs/Formats.md), including `.nw2p`, `.ns3f` and `.ns4t` |
+
+Programs may depend on separately installed instruments. Wave 2 bundles can supply playable samples. Their program settings are read-only. A backup imports supported sounds and snapshots without overwriting user banks or applying system settings. [Format details, storage options and limits](docs/Formats.md)
+
 ## Playing
 
 - **Stage 88** shows the instrument and keyboard zones. [**Panel**](docs/panel.png) gives a closer view of the controls. [**Studio**](docs/studio.png) groups the selected layer, its sound source and its effects on one screen.
 - Combine layers, switch between two scenes, split the keyboard into four zones and assign MIDI controllers or Morph ranges.
-- **Shift + Acoustics** toggles **Pedal Noise**. Adjust the level by ±6 dB in **Settings → Sound**. Grand pianos alternate two [stereo recordings per direction](source/src/pedal/README.md). Uprights and electric pianos use modeled mechanical sounds. Turning this off leaves sustain and half-pedaling intact.
+- **Shift + Acoustics** toggles **Pedal Noise**. Adjust the level by ±6 dB in **Settings → Sound**. The [stereo pedal model](source/src/pedal/README.md) selects a mechanical profile for the current piano. Turning this off leaves sustain and half-pedaling intact.
 - Resize the window by dragging its border or adjusting **Window scale** in **Settings → System**. Click **Save Default Size** to use that size for new windows. Smaller screens and host limits can reduce the displayed size without changing the saved preference.
 - In **Settings → Velocity**, drag a line up or down to bend it. Double-click to add or remove points, drag a point to move it, and hold Shift for fine control. Right-click a segment to straighten it. The editor reads legacy five-point curves. New controller profiles require a plugin that supports format 2.
 - **Settings → Output** adjusts the final gain on all outputs from −24 to +24 dB. Click or scroll for 1 dB steps, or hold Shift for 6 dB. Gain defaults to 0 dB with the soft limiter on. With **Limiter** off, peaks can exceed 0 dBFS. Both settings follow the host project and stay in place when you change Programs.
@@ -71,6 +86,8 @@ If you have a Stage 4, please [open a hardware comparison](https://github.com/xs
 Ember Stage 是独立开发的 Windows 软件舞台键盘，提供 VST3 和独立版。支持双风琴、双钢琴、三层合成器、场景切换、分区、Morph 和 MIDI 学习。上面的 PowerShell 命令可直接构建带音色选择页的安装器。
 
 无需连接硬件即可使用内置的两款合成示例音色。仓库只提供官方下载目录和导入工具，采样、预设和系统更新包由使用者按适用条款另行取得。请先阅读[安装与音色库说明](packaging/GettingStarted.txt)。
+
+将文件或文件夹拖进窗口，或打开 **Settings → System → Library Manager**。支持 Stage 4 程序 `.ns4p`、Live 快照 `.ns4l`、分区 `.ns4o / .ns4n / .ns4y`、钢琴 `.npno` 和采样 `.nsmp / .nsmp3 / .nsmp4`。可直接导入 `.ns4b`、`.ns4pbundle`、`.nw2pbundle` 和 ZIP 中的兼容文件。Wave 2 的采样可单独使用，整机预设仅供查看。详见[格式范围与导入方式](docs/Formats.md)。
 
 现有[分模块校准记录](docs/Calibration-reference.md)以模拟器为参照，尚未完成真机验收。欢迎用中文或英文[提交真机对照](https://github.com/xsd2975/Ember-Stage/issues/new?template=hardware-comparison.md)。写清音色、系统版本、键位、力度和差异就很有帮助，无需上传厂商文件。
 

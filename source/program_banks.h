@@ -2,7 +2,7 @@
 static constexpr int bankSize = 64, bankCount = 8, bankCapacity = bankSize * bankCount;
 struct BankEntry {
     ProgramSnapshot patch;
-    String category;
+    String category, identity;
 };
 #ifdef EMBER_PANEL_TEST
 inline static File testBankFile;
@@ -22,6 +22,9 @@ bool readBanks(std::vector<BankEntry> &bankEntries, bool &memoryProtect, String 
     bankVersion.clear();
     if (!file.existsAsFile()) {
         auto files = artistFolder().findChildFiles(File::findFiles, true, "*.ns4p");
+        for (int i = files.size(); --i >= 0;)
+            if (files[i].getRelativePathFrom(artistFolder()).startsWithChar('@'))
+                files.remove(i);
         files.sort();
         for (int i = 0; i < jmin(bankCapacity, files.size()); ++i) {
             entries[i].patch.path = files[i].getFullPathName();
@@ -56,6 +59,9 @@ bool readBanks(std::vector<BankEntry> &bankEntries, bool &memoryProtect, String 
                     root.getChildFile(state->getStringAttribute("artist")) != path)
                     return false;
                 AudioProcessor::copyXmlToBinary(*state, entry.patch.data);
+                entry.identity = node->getStringAttribute("identity");
+                if (entry.identity.isEmpty())
+                    entry.identity = String(pos) + "-" + String::toHexString(state->toString().hashCode64());
             }
         }
         memoryProtect = xml->getBoolAttribute("protect", true);

@@ -288,12 +288,18 @@ void synScan() {
     if (!synBanks.empty())
         return;
     auto root = p.library(2);
-    if (root == File{} || !root.isDirectory())
-        return;
-    auto folders = root.findChildFiles(File::findDirectories, false);
+    if (p.libraryPaths().root == File{}) return;
+    Array<File> folders;
+    if (root != File{} && root.isDirectory())
+        folders = root.findChildFiles(File::findDirectories, false);
+    for (auto &dir : p.artistFolder().findChildFiles(File::findDirectories, false, "@*"))
+        if (dir.getChildFile("import.tsv").existsAsFile() && !dir.getChildFile("hidden").exists())
+            folders.add(dir);
     folders.sort();
     for (const auto &dir : folders) {
-        auto files = dir.findChildFiles(File::findFiles, false, "*.nsmp4");
+        auto files = dir.findChildFiles(File::findFiles, false, "*.nsmp;*.nsmp3;*.nsmp4");
+        for (int i = files.size(); --i >= 0;)
+            if (indexedFile(files[i]) && !librarySize(files[i])) files.remove(i);
         if (files.isEmpty())
             continue;
         std::sort(files.begin(), files.end(), [](const File &a, const File &b) {
@@ -319,7 +325,7 @@ void synSampleDial(int index, int delta) {
             synInfo = delta > 0;
             if (synInfo && current != File{}) {
                 synSizeFile = current;
-                synSize = String(current.getSize() / 1048576., 2) + " MB";
+                synSize = String(librarySize(current) / 1048576., 2) + " MB";
             }
         } else
             synWrite(synVoice() + 346, 1, delta > 0);

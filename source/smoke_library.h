@@ -21,7 +21,11 @@
         p.setStateInformation(original.getData(), (int)original.getSize());
         return waitEdit();
     };
-    selectView(5);
+    const auto preset = ui.toolbar(Face::presetButton);
+    for (int i = 0; i < (int)std::size(Face::toolbarNames); ++i)
+        if (ui.toolbarAt(ui.toolbar(i).getCentre().translated(0, -52)) != i)
+            return 882;
+    click(preset.getRight() - 19, preset.getCentreY() - 52);
     if (!lib.isVisible() || lib.page != L::artists)
         return 218;
     if (p.hasInit()) {
@@ -34,7 +38,7 @@
         press(L::row(false, 0), 2);
         if (lib.isVisible() || !waitEdit() || p.currentPreset() != "Arp City BB" || !restore())
             return 220;
-        selectView(7);
+        selectView(Face::presetButton);
     }
     query("no-such-sound-87654321");
     lib.search.keyPressed(KeyPress(KeyPress::returnKey));
@@ -101,14 +105,14 @@
     ui.timerCallback();
     if (lib.isVisible())
         return 233;
-    selectView(7);
+    selectView(Face::presetButton);
     p.panic = false;
     press(ui.toolbar(2));
     if (!p.panic.exchange(false) || !lib.isVisible())
         return 647;
-    press(L::tab(L::initial));
+    press(L::tab(L::user));
     lib.search.keyPressed(KeyPress(KeyPress::downKey));
-    if (lib.page != L::initial || lib.choice != 1)
+    if (lib.page != L::user || lib.choice != 1)
         return 234;
     lib.search.keyPressed(KeyPress(KeyPress::escapeKey));
     if (lib.isVisible())

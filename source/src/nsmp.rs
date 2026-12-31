@@ -1,4 +1,4 @@
-//! V4 sample playback. drawbar-format reads the container and its zone directory.
+//! V2/V3/V4 sample playback. drawbar-format reads the container and its zone directory.
 //! Offsets 18/27/36/45 count compressed words, never PCM frames.
 use super::{Engine, Sample};
 use drawbar_format::{
@@ -125,23 +125,38 @@ fn be(b: &[u8], offset: usize) -> Option<u32> {
 // The n-th finite difference plus the previous differences of order 0..n
 // reconstructs one sample. Each channel carries its history across blocks.
 fn decode<const CH: usize>(
+    layout: codec::Layout,
     at: usize,
     s: &[u8],
     remaining: &AtomicUsize,
     oom: &super::AtomicBool,
 ) -> Option<(Vec<i16>, usize, usize, usize)> {
-    let base = (at + V4.header_len()) / 4;
+    let word = layout.word();
+    let bits = word * 8;
+    let read = |p: usize| {
+        if word == 4 {
+            be(s, p)
+        } else {
+            Some(u32::from_be_bytes([
+                0,
+                *s.get(p)?,
+                *s.get(p + 1)?,
+                *s.get(p + 2)?,
+            ]))
+        }
+    };
+    let base = (at + layout.header_len()) / word;
     let first = be(s, 18)? as usize;
-    let mut cursor = (first.wrapping_sub(base) & 0xffff) * 4 + V4.header_len();
-    let point = |p| Some(cursor + 4 * (be(s, p)? as usize).checked_sub(first)?);
+    let mut cursor = (first.wrapping_sub(base) & 0xffff) * word + layout.header_len();
+    let point = |p| Some(cursor + word * (be(s, p)? as usize).checked_sub(first)?);
     let alt = point(27)?;
     let mark = point(36)?;
     let stop = point(45)?;
-    if cursor > alt || alt > mark || mark > stop || stop + 4 > s.len() {
+    if cursor > alt || alt > mark || mark > stop || stop + word > s.len() {
         return None;
     }
-    let terminal = be(s, stop)? & 0xffffff;
-    if terminal != 0x800000 + 32 * CH as u32 {
+    let terminal = read(stop)? & 0xffffff;
+    if terminal != 0x800000 + layout.cell() as u32 * CH as u32 {
         return None;
     }
     let mut out = Vec::new();
@@ -155,8 +170,8 @@ fn decode<const CH: usize>(
         if cursor == mark {
             start = Some(out.len() / CH);
         }
-        let head = be(s, cursor)? as usize;
-        cursor += 4;
+        let head = read(cursor)? as usize;
+        cursor += word;
         let n = head & 0x3fff;
         if n == 0 {
             continue;
@@ -179,7 +194,11 @@ fn decode<const CH: usize>(
             (head >> 14) & 7
         };
         let frames = n / CH;
-        let bytes = (frames * width).div_ceil(32) * CH * 4;
+        let bytes = if layout == V4 {
+            (frames * width).div_ceil(32) * CH * 4
+        } else {
+            (n * width).div_ceil(bits) * word
+        };
         if cursor + bytes > stop {
             return None;
         }
@@ -187,18 +206,19 @@ fn decode<const CH: usize>(
             .inspect_err(|_| oom.store(true, Ordering::Relaxed))
             .ok()?;
         let mut words = [0u64; CH];
-        let mut left = 0;
+        let mut left = [0usize; CH];
         for _ in 0..frames {
-            if left < width {
-                for w in &mut words {
-                    *w = (*w << 32) | u64::from(be(s, cursor)?);
-                    cursor += 4;
-                }
-                left += 32;
-            }
-            left -= width;
             for c in 0..CH {
-                let residual = (((words[c] >> left) << (64 - width)) as i64) >> (64 - width);
+                // Legacy stereo shares one bit stream but keeps one predictor per channel.
+                let lane = if layout == V4 { c } else { 0 };
+                if left[lane] < width {
+                    words[lane] = (words[lane] << bits) | u64::from(read(cursor)?);
+                    cursor += word;
+                    left[lane] += bits;
+                }
+                left[lane] -= width;
+                let residual =
+                    (((words[lane] >> left[lane]) << (64 - width)) as i64) >> (64 - width);
                 // Six differences of i16 values and their sum fit in i32.
                 // Preserve all seven entries for changes of order across blocks.
                 let h = &mut history[c];
@@ -233,7 +253,90 @@ impl Engine {
     pub(super) fn load_synth(buf: &[u8]) -> Option<Self> {
         Self::load_synth_checked(buf, &super::AtomicBool::default())
     }
+    fn legacy_sample(buf: &[u8], oom: &super::AtomicBool) -> Option<Self> {
+        let drawbar_format::Entity::Sample(bank) =
+            drawbar_format::from_stream(&mut Cursor::new(buf)).ok()?
+        else {
+            return None;
+        };
+        let layout = bank.layout().ok()?;
+        if layout == V4 {
+            return None;
+        }
+        let zones = bank.zones().ok()?;
+        if zones.is_empty() || zones.len() > 512 {
+            return None;
+        }
+        let budget = AtomicUsize::new(128_000_000);
+        let mut e = Self::empty(1);
+        e.sample_player = Some(Box::new(super::sample_voice::Player::new(
+            &[],
+            [1 << 20; 128],
+            false,
+            e.voices.len(),
+        )));
+        for z in &zones {
+            let s = z.stream;
+            let channels = *s.get(8)? as usize;
+            let (pcm, start, end, alternate) = match channels {
+                1 => decode::<1>(layout, z.at, s, &budget, oom)?,
+                2 => decode::<2>(layout, z.at, s, &budget, oom)?,
+                _ => return None,
+            };
+            let rate = super::word(s, 6);
+            let exp = s[12];
+            let mantissa = be(s, 9)? >> 8;
+            if exp > 16 || rate < 8000 || z.root_key > 127 || z.top_note > 127 {
+                return None;
+            }
+            let unit = 2f32.powi(exp as i32 - 22) / 524288.;
+            let lo = z.low_note.unwrap_or_else(|| {
+                zones
+                    .iter()
+                    .filter(|o| o.top_note < z.top_note)
+                    .map(|o| o.top_note + 1)
+                    .max()
+                    .unwrap_or(0)
+            });
+            if lo > z.top_note {
+                return None;
+            }
+            for k in lo..=z.top_note {
+                e.keys[k as usize] = (k as usize, 1.);
+                e.map[k as usize * 3].push(e.samples.len());
+            }
+            e.samples.push(Sample {
+                data: std::sync::Arc::new(pcm),
+                ladder: [0.; drawbar_format::formats::npno::DECAYS],
+                start,
+                end,
+                decay: 0.,
+                peak: 1. / (mantissa as f32 * unit).max(1e-12),
+                threshold: 0,
+                layer: 0,
+                zone: Some(Zone {
+                    root: z.root_key,
+                    rate: rate.into(),
+                    channels,
+                    velocity: VelocityWindow::FULL,
+                    alternate,
+                    mantissa,
+                    unit,
+                    pole: 0.,
+                    sustain: 1.,
+                }),
+            });
+        }
+        Some(e)
+    }
     pub(super) fn load_synth_checked(buf: &[u8], oom: &super::AtomicBool) -> Option<Self> {
+        if buf
+            .get(20..24)
+            .and_then(|b| codec::Layout::from_version(u32::from_le_bytes(b.try_into().ok()?)))
+            != Some(V4)
+        {
+            return Self::legacy_sample(buf, oom);
+        }
         let f = cbin::read::<nsmp::SampleV3>(&mut Cursor::new(buf), nsmp::FORMAT).ok()?;
         if nsmp::layout_of(&f.header) != Some(V4) {
             return None;
@@ -280,8 +383,8 @@ impl Engine {
                 &jobs,
                 buf.len(),
                 |&(at, stroke, _, channels)| match channels {
-                    1 => decode::<1>(at, stroke, &budget, oom),
-                    2 => decode::<2>(at, stroke, &budget, oom),
+                    1 => decode::<1>(V4, at, stroke, &budget, oom),
+                    2 => decode::<2>(V4, at, stroke, &budget, oom),
                     _ => None,
                 },
             )?;
@@ -549,6 +652,35 @@ mod tests {
                     assert!(l[7 * 44100..].iter().all(|x| x.abs() < 1e-6));
                 } else if decaying == 0 {
                     assert!(l[7 * 44100..].iter().any(|x| x.abs() > 1e-4));
+                }
+            }
+        }
+    }
+    #[test]
+    fn legacy_playback() {
+        use nsmp::encode::*;
+        for layout in [codec::Layout::V2, codec::Layout::V3] {
+            for channels in [1, 2] {
+                let input: Vec<i16> = (0..22050)
+                    .flat_map(|i| {
+                        [((i as f32 * 0.07).sin() * 8600.) as i16, 0]
+                            .into_iter()
+                            .take(channels as usize)
+                    })
+                    .collect();
+                let bank = instrument(
+                    &input,
+                    &Options::new("Legacy").channels(channels).layout(layout),
+                )
+                .unwrap();
+                let mut e = Engine::load_synth(&bank.to_bytes().unwrap())
+                    .unwrap_or_else(|| panic!("{layout:?} / {channels}"));
+                e.event(60, 115);
+                let (mut l, mut r) = ([0.; 4096], [0.; 4096]);
+                e.render(&mut l, &mut r);
+                assert!(l.iter().any(|x| x.abs() > 0.001));
+                if channels == 2 {
+                    assert!(r.iter().all(|x| x.abs() < 1e-5));
                 }
             }
         }

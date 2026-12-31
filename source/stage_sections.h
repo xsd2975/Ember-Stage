@@ -187,7 +187,7 @@ static int pianoType(int kind) {
     }
 }
 static int pianoKindOf(const File &file) {
-    FileInputStream stream(file);
+    FileInputStream stream(indexedFile(file) ? file.getSiblingFile(file.getFileName() + ".header") : file);
     uint8 header[80]{};
     if (stream.read(header, 80) != 80 || std::memcmp(header, "CBIN", 4) != 0)
         return -1;
@@ -244,7 +244,7 @@ void pianoAction(int id, int delta) {
             flash("Piano Info", "Piano not found", layer);
         else
             flash("Piano Info", file.getFileNameWithoutExtension(),
-                  "v" + String(meta.version / 100., 2) + "   " + String(file.getSize()) + " bytes");
+                  "v" + String(meta.version / 100., 2) + "   " + String(librarySize(file)) + " bytes");
     } else if (id == 122) {
         if (shifted) {
             if (meta.type < 0 || meta.type > 2)

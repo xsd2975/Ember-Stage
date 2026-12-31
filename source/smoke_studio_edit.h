@@ -1,7 +1,7 @@
 {
     MemoryBlock before;
     p.getStateInformation(before);
-    selectView(9);
+    selectView(Face::studioButton);
     auto press = [&](float x, float y) {
         click(x, y);
         return waitEdit();

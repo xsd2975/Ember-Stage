@@ -5,7 +5,7 @@ use drawbar_format::{components::library_id, formats::ns4};
 use std::ffi::{c_char, CStr};
 use std::io::Cursor;
 
-fn decode(bytes: &[u8], section: u8) -> Option<(u8, [u8; 824], [u32; 7])> {
+pub(crate) fn decode(bytes: &[u8], section: u8) -> Option<(u8, [u8; 824], [u32; 7])> {
     use ns4::{organ_preset as organ, piano_preset as piano, synth};
     let mut r = Cursor::new(bytes);
     let mut ids = [0; 7];

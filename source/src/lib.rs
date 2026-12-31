@@ -452,6 +452,7 @@ impl Engine {
             lib.version() == Version::V6,
             u16::from_le_bytes([buf[20], buf[21]]),
         );
+        piano.pedal_model = pedal::Model::select(piano.class, &lib.name().0);
         piano.sound = sound;
         if piano.sound.is_some() {
             piano.recent.resize(VOICES, Default::default());
@@ -873,7 +874,7 @@ impl Engine {
                         }
                     }
                     if let Some(m) = &mut self.mechanics {
-                        m.pedal(val, self.pedal_noise && gain > 0., self.piano.class);
+                        m.pedal(val, self.pedal_noise && gain > 0., self.piano.pedal_model);
                     }
                     self.pedal = down;
                 } else {
@@ -1101,24 +1102,30 @@ impl Engine {
             self.mix_strings(l, r, kernel, if self.sympathetic { open } else { 0 });
         }
         if let Some(m) = &mut self.mechanics {
-            m.mix(
+            m.mix_resonance(
                 l,
                 r,
                 sr,
                 if self.sympathetic { open } else { 0 },
-                [
-                    self.acoustic_levels[0],
-                    if self.pedal_noise { self.acoustic_levels[1] } else { 0. },
-                ],
+                self.acoustic_levels[0],
             );
+        }
+        if self.piano.active {
+            for (x, y) in l.iter_mut().zip(r.iter_mut()) {
+                *x = self.piano.filter(*x, 0);
+                *y = self.piano.filter(*y, 1);
+            }
+        }
+        // The action is full-band stereo PCM. Only .npno voices and
+        // sympathetic resonance need the library's de-emphasis and timbre.
+        if let Some(m) = &mut self.mechanics {
+            let level = if self.pedal_noise { self.acoustic_levels[1] } else { 0. };
+            m.action.mix(l, r, sr, level);
         }
         let b = 1. - (-7500. / sr).exp();
         for (x, y) in l.iter_mut().zip(r) {
             self.smooth += 0.003 * (self.p[0] * 0.54 - self.smooth);
-            for (c, (s, low)) in [x, y].into_iter().zip(&mut self.tone).enumerate() {
-                if self.piano.active {
-                    *s = self.piano.filter(*s, c);
-                }
+            for (s, low) in [x, y].into_iter().zip(&mut self.tone) {
                 *low += b * (*s - *low);
                 let out = (*low + (*s - *low) * 2. * self.p[3]) * self.smooth;
                 *s = if calibrated {

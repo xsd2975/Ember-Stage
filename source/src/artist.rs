@@ -44,7 +44,11 @@ fn files() -> Vec<PathBuf> {
     for bank in fs::read_dir(path)
         .unwrap()
         .flatten()
-        .filter(|b| b.path().is_dir() && !b.file_name().to_string_lossy().starts_with("Sound Collection - "))
+        .filter(|b| {
+            let name = b.file_name();
+            let name = name.to_string_lossy();
+            b.path().is_dir() && !name.starts_with("Sound Collection - ") && !name.starts_with('@')
+        })
     {
         for f in fs::read_dir(bank.path()).unwrap().flatten() {
             if f.path().extension().is_some_and(|s| s == "ns4p") {
@@ -124,8 +128,16 @@ struct Asset {
 fn assets(file: &Path) -> Result<Vec<Asset>, String> {
     let bank = file.parent().ok_or("No bank")?;
     let root = bank.parent().and_then(Path::parent).ok_or("No library")?;
-    let index =
+    let mut index =
         fs::read_to_string(bank.join("instruments.tsv")).map_err(|_| "Missing artist index")?;
+    if bank.join("import.tsv").is_file() {
+        if let Ok(global) = fs::read_to_string(root.join("Ember Sounds.tsv")) {
+            if !index.is_empty() && !index.ends_with('\n') {
+                index.push('\n');
+            }
+            index.push_str(&global);
+        }
+    }
     let mut a = vec![];
     for line in index.lines() {
         let mut f = line.split('\t');
@@ -151,6 +163,10 @@ fn assets(file: &Path) -> Result<Vec<Asset>, String> {
     Ok(a)
 }
 include!("artist_mirror.rs");
+#[path = "artist_links.rs"]
+mod links;
+#[path = "artist_import.rs"]
+mod import;
 include!("artist_init.rs");
 include!("artist_cache.rs");
 // Stage 4 zone selector depends on which boundaries are enabled (ns4decode).
@@ -191,11 +207,19 @@ fn routing(p: &Program) -> stage::Program {
             p.synth_c_layer_enabled_scene_2,
         ],
     ];
+    // Program recall normalizes an empty layer selection to A *per enabled
+    // section* (Stage 4 OS 1.68 view refresh, 0xC00F8AB4). Keep the raw
+    // selection intact. Explicit mixer mutes are applied later in configure.
     for s in 0..2 {
-        for i in 0..7 {
-            if sections[s][[0, 0, 1, 1, 2, 2, 2][i]] && active[s][i] {
-                scenes[s].layers |= 1 << i
+        for (section, range) in [0..2, 2..4, 4..7].into_iter().enumerate() {
+            if !sections[s][section] {
+                continue;
             }
+            let a = range.start;
+            let selected = range
+                .filter(|&i| active[s][i])
+                .fold(0u8, |m, i| m | (1 << i));
+            scenes[s].layers |= if selected == 0 { 1 << a } else { selected };
         }
     }
     let on = [
@@ -271,6 +295,27 @@ fn routing(p: &Program) -> stage::Program {
         splits,
         zones,
     }
+}
+#[test]
+fn recall_defaults_only_empty_enabled_sections_to_a() {
+    let mut p = Program::try_from([0u8; 824]).unwrap();
+    p.organ_section_enabled = true;
+    p.piano_section_enabled = true;
+    p.synth_section_enabled = true;
+    p.organ_b_layer_enabled_scene_2 = true;
+    p.piano_b_layer_enabled_scene_2 = true;
+    p.synth_c_layer_enabled_scene_2 = true;
+    let scenes = routing(&p).scenes;
+    assert_eq!(scenes[0].layers, 1 | 4 | 16);
+    assert_eq!(scenes[1].layers, 0);
+    p.organ_b_layer_enabled = true;
+    p.piano_section_enabled_scene_2 = true;
+    p.synth_section_enabled_scene_2 = true;
+    p.organ_section_enabled_scene_2 = true;
+    assert_eq!(routing(&p).scenes[0].layers, 2 | 4 | 16);
+    assert_eq!(routing(&p).scenes[1].layers, 2 | 8 | 64);
+    p.piano_b_layer_enabled_scene_2 = false;
+    assert_eq!(routing(&p).scenes[1].layers, 2 | 4 | 64);
 }
 const UI: [usize; 7] = [3, 4, 0, 1, 2, 5, 6];
 #[derive(Default, Clone, Copy)]
@@ -459,7 +504,7 @@ impl Artist {
         let (mut data, version) = if init {
             (init_data(), 313)
         } else {
-            let bytes = fs::read(file).map_err(|e| e.to_string())?;
+            let bytes = links::read(file, 868).map_err(|e| e.to_string())?;
             let (_, version) = decode(&bytes)?;
             (bytes, version)
         };
@@ -1273,6 +1318,10 @@ pub unsafe extern "C" fn em_program_mix(
 #[cfg(test)]
 #[path = "../sampled_probe.rs"]
 mod sampled_probe;
+
+#[cfg(test)]
+#[path = "../factory_probe.rs"]
+mod factory_probe;
 
 #[test]
 #[ignore]

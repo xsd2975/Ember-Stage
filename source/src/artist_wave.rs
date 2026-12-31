@@ -102,11 +102,8 @@ fn table(data: &[u8], rec: &[u8], id: usize) -> Option<Table> {
         filters: FILTERS.get_or_init(Filters::new),
     })
 }
-fn read_zip(file: &Path) -> Option<Library> {
-    let f = fs::File::open(file).ok()?;
-    if f.metadata().ok()?.len() > MAX as u64 {
-        return None;
-    }
+pub(super) fn read_zip(file: &Path) -> Option<Library> {
+    let f = std::io::Cursor::new(super::links::read(file, MAX as u64).ok()?);
     let mut z = zip::ZipArchive::new(f).ok()?;
     let entry = z.by_name("Update Nord Stage 4 OS v1.68.exe").ok()?;
     let size = entry.size();
@@ -150,7 +147,22 @@ impl Library {
     fn load(&mut self, program: &Path) -> Option<()> {
         if self.tables.is_empty() {
             let root = program.parent()?.parent()?.parent()?;
-            *self = read_zip(&root.join("OS").join(ZIP))?;
+            *self = read_zip(&root.join("OS").join(ZIP)).or_else(|| {
+                let entry = fs::read_to_string(root.join("Ember OS.txt")).ok()?;
+                let dir = Path::new(entry.trim());
+                if !entry.starts_with('@')
+                    || dir.components().count() != 1
+                    || entry.contains([':', '/', '\\'])
+                {
+                    return None;
+                }
+                read_zip(
+                    &root
+                        .join("Artist Programs")
+                        .join(dir)
+                        .join("Stage 4 OS.zip"),
+                )
+            })?;
             self.tables.truncate(46);
         }
         Some(())

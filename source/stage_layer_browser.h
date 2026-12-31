@@ -123,6 +123,7 @@ void openParts(int sec, int single, bool saveMode) {
         items.push_back(
             {name, category, code, (name + " " + category + " " + code).toLowerCase(), {}, k, false});
     }
+    if (!storing) populateImports({});
     filter();
     notice = message;
     if (storing) {
@@ -182,7 +183,15 @@ void choosePart(bool preview) {
         return;
     face.syncEditor();
     int k = items[hits[choice]].index;
-    auto &s = slots[k];
+    auto &entry = items[hits[choice]];
+    LayerPatch imported;
+    if (entry.collection != File{}) {
+        notice = entry.detail.startsWith("Missing ") ? entry.detail : face.readSectionFile(entry.file, imported);
+        if (notice.isEmpty() && target >= 0 && std::popcount((unsigned)imported.mask) != 1)
+            notice = "Select Section for multiple layers";
+        if (notice.isNotEmpty()) return repaint();
+    }
+    auto &s = entry.collection == File{} ? slots[k] : imported;
     EditState next;
     ProgramPanel panel;
     if (!face.layerCandidate(section, target, s, next, panel)) {

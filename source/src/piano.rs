@@ -165,6 +165,7 @@ impl Timbre {
 #[derive(Clone, Default)]
 pub(crate) struct Piano {
     pub class: u8,
+    pub pedal_model: crate::pedal::Model,
     pub file_version: u16,
     pub v6: bool,
     pub emphasis: u8,

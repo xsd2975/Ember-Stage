@@ -103,7 +103,7 @@ bool mergePart(const File &program, int section, int target, const LayerPatch &s
                 if (section == 1 ? program != tineProgram() : !isInit(program))
                     return false;
             } else if (!File::isAbsolutePath(path) || !File(path).existsAsFile() ||
-                       !File(path).hasFileExtension(section == 1 ? "npno" : "nsmp4"))
+                       !File(path).hasFileExtension(section == 1 ? "npno" : "nsmp;nsmp3;nsmp4"))
                 return false;
         }
         next.io.force |= (uint8)(1 << j);

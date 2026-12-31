@@ -120,7 +120,7 @@ static bool readPanel(const XmlElement &xml, ProgramPanel &saved) {
         valid &= v <= 8;
     return valid;
 }
-Result applyProgram(const XmlElement &xml, bool host, int slot, int bank = -1, int part = -1) {
+Result applyProgram(const XmlElement &xml, bool host, int slot, int bank = -1, int part = -1, String source = {}) {
     if (xml.hasAttribute("artist")) {
         EditState edit;
         if (!edit.restore(xml, libraryPaths()))
@@ -132,11 +132,11 @@ Result applyProgram(const XmlElement &xml, bool host, int slot, int bank = -1, i
         auto result = openArtist(artistFolder().getChildFile(xml.getStringAttribute("artist")),
                                  valid ? &saved : nullptr, edit,
                                  valid ? xml.getStringAttribute("preset") : String(),
-                                 valid ? xml.getIntAttribute("presetIndex", -1) : -1, host, slot, bank, part);
+                                 valid ? xml.getIntAttribute("presetIndex", -1) : -1, host, slot, bank, part, source);
         if (result.failed())
             return result;
     } else {
-        restoreLegacy(xml, host);
+        restoreLegacy(xml, host, source);
     }
     // Queue first so the outgoing Live slot saves its own knob values.
     for (int i = 0; i < 6; i++)
@@ -230,6 +230,7 @@ void renameStoredProgram(String title, int bank) {
         prepareLiveLocked(false, -1);
         bankHint = bank;
         liveSlot = -1;
+        userSource.clear();
         presetTitle = title;
         presetIndex = -1;
     }
@@ -243,6 +244,9 @@ void getStateInformation(MemoryBlock &b) override {
         writeProgramLocked(xml);
         active = programRequest.isNotEmpty() ? requestedLive : liveSlot.load();
         memory = live;
+        const auto &source = programRequest.isNotEmpty() ? requestedSource : userSource;
+        if (source.isNotEmpty())
+            xml.setAttribute("userPreset", source);
         if (const int bank = programRequest.isNotEmpty() ? requestedBank : bankHint.load(); bank >= 0)
             xml.setAttribute("bankSlot", bank);
     }
@@ -266,7 +270,10 @@ void setStateInformation(const void *ptr, int n) override {
         return;
     LiveMemory memory;
     int active = readLive(*xml, memory);
-    auto result = applyProgram(*xml, true, active, xml->getIntAttribute("bankSlot", -1));
+    auto origin = xml->getStringAttribute("userPreset");
+    if (!File::isAbsolutePath(origin) || !origin.endsWithIgnoreCase(".emberpreset"))
+        origin.clear();
+    auto result = applyProgram(*xml, true, active, xml->getIntAttribute("bankSlot", -1), -1, origin);
     if (result.failed()) {
         std::lock_guard l(mutex);
         programStatus = "Artist Program missing";
@@ -288,6 +295,6 @@ void setStateInformation(const void *ptr, int n) override {
     view = page == 1 || page == settingsView || page == studioView ? page : 0;
     octaveLabels = xml->getBoolAttribute("octaveLabels");
     for (int i = 0; i < soundCount; ++i)
-        sound[i] = jlimit(i >= 7 ? 0 : -soundRange[i], soundRange[i],
-                          xml->getIntAttribute("acoustic" + String(i)));
+        sound[i] = clampSound(i, xml->getIntAttribute("acoustic" + String(i),
+                                                     i == pedalLevel ? pedalReferenceDb : 0));
 }

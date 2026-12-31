@@ -29,6 +29,7 @@ void openSettings(int tab) {
 using SBox = Rectangle<float>;
 static SBox settingsTabBox(int i) { return {28.f + i * 109, 176, 109, 48}; }
 static SBox settingsPanic() { return {1026, 183, 138, 32}; }
+static SBox managerButton() { return {1015, 236, 149, 28}; }
 static SBox settingsDefaultButton() { return {425, 236, 149, 28}; }
 bool hasDefaultButton() const { return settingsTab == systemTab || settingsTab == outputTab; }
 static SBox settingsRow(int i) { return {36.f + (i / 7) * 590, 269.f + i % 7 * 45, 538, 36}; }
@@ -126,17 +127,18 @@ SettingsPage settingsPage() {
         rows[3] = {Setting::text, "Organ"};
         auto soundRow = [&](int i, int k) {
             adjust(i, soundLabels[k], soundValue(k, p.sound[k]), [this, k](int d) {
-                int limit = Piano::soundRange[k];
-                p.sound[k] = jlimit(k < 7 ? -limit : 0, limit, p.sound[k].load() + d);
+                p.sound[k] = Piano::clampSound(k, p.sound[k].load() + d);
             });
         };
         soundRow(0, 0);
-        soundRow(1, 1);
+        soundRow(1, Piano::pedalLevel);
         soundRow(4, Piano::tonewheelMode);
         soundRow(5, Piano::clickLevel);
         for (int k = 2; k <= 6; ++k)
             soundRow(k + 5, k);
-        hint = "Sound settings apply across Programs. Control and swell assignments are under Pedals.";
+        hint = settingsRow(1).contains(settingsPointer)
+                   ? "Pedal Noise: -24 to +18 dB. Enable Pedal Noise on the Piano layer to hear the pedal."
+                   : "Sound settings apply across Programs. Control and swell assignments are under Pedals.";
     } else if (settingsTab == pedalsTab) {
         static constexpr const char *jacks[] = {"Control", "Organ swell", "Sustain", "Triple pedal 2", "Rotor", "Foot switch"};
         static constexpr int meters[] = {0, 1, 2, 3, 6, 7};
@@ -313,7 +315,7 @@ void settingsHover(Point<float> a) {
                        hit.bend ? MouseCursor::UpDownResizeCursor : MouseCursor::DraggingHandCursor);
         return repaint();
     }
-    bool hot = toolbarAt(a) >= 0 || settingsPanic().contains(a);
+    bool hot = toolbarAt(a) >= 0 || settingsPanic().contains(a) || (settingsTab == systemTab && managerButton().contains(a));
     for (auto port : ports)
         hot |= port.bounds().contains(a);
     for (int i = 0; i < (int)std::size(tabNames); ++i)
@@ -349,6 +351,7 @@ void settingsInput(Point<float> a, int wheel, bool coarse = false) {
                     jack = port.pedal;
                 return openSettings(port.tab);
             }
+        if (settingsTab == systemTab && managerButton().contains(a)) return libraryView.open(Library::manager);
         if (hasDefaultButton() && settingsDefaultButton().contains(a)) {
             settingsReset = false;
             if (settingsTab == systemTab) {
@@ -453,6 +456,7 @@ void paintSettings(Graphics &g) {
         heading(settingsRow(col * 7).translated(0, -37), page.heading[col]);
     if (hasDefaultButton())
         button(settingsDefaultButton(), settingsTab == systemTab ? "Save Default Size" : "Save as Default");
+    if (settingsTab == systemTab) button(managerButton(), "Library Manager");
     for (int i = 0; i < 14; ++i) {
         auto &r = page.rows[i];
         auto row = settingsRow(i), b = settingsControl(i);

@@ -398,8 +398,13 @@ void chooseSound(int ui, File file, bool backwards = false) {
 Array<File> localPianos;
 void scanPianos() {
     auto root = p.library(0);
-    if (localPianos.isEmpty() && root != File{} && root.isDirectory()) {
-        localPianos = root.findChildFiles(File::findFiles, true, "*.npno");
+    if (localPianos.isEmpty() && p.libraryPaths().root != File{}) {
+        if (root != File{} && root.isDirectory())
+            localPianos = root.findChildFiles(File::findFiles, true, "*.npno");
+        for (auto &dir : p.artistFolder().findChildFiles(File::findDirectories, false, "@*"))
+            if (dir.getChildFile("import.tsv").existsAsFile() && !dir.getChildFile("hidden").exists())
+                for (auto &file : dir.findChildFiles(File::findFiles, false, "*.npno"))
+                    if (librarySize(file)) localPianos.add(file);
         localPianos.sort();
     }
 }

@@ -2,7 +2,7 @@
 {
     MemoryBlock original;
     p.getStateInformation(original);
-    selectView(9);
+    selectView(Face::studioButton);
     click(22, 288);
     if (!waitEdit() || ui.focused != 2 || !(p.layers[0] & 4))
         return 707;

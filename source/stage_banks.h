@@ -123,6 +123,7 @@ bool saveBanks() {
             auto state = AudioProcessor::getXmlFromBinary(s.data.getData(), (int)s.data.getSize());
             if (!state || !state->hasAttribute("artistPanel") || state->getBoolAttribute("loading"))
                 return fail("Invalid Program");
+            node->setAttribute("identity", entry.identity);
             state->setAttribute("preset", s.name);
             state->setAttribute("presetIndex", -1);
             node->addChildElement(state.release());
@@ -241,7 +242,7 @@ void commitStore() {
         bankMode = BankMode::idle;
         return storeLive(bankCursor, s);
     }
-    bankEntries[bankCursor] = {s, storeCategory};
+    bankEntries[bankCursor] = {s, storeCategory, Uuid().toString()};
     if (saveBanks()) {
         p.renameStoredProgram(storeName, bankCursor);
         bankSlot = bankCursor;
